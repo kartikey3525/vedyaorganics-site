@@ -1,0 +1,175 @@
+import { useCallback, useState } from 'react';
+import { type CartLine, useCart } from '@/hooks/use-ecommerce-cart';
+import { useStateResetOnBack } from '@/hooks/use-state-reset-on-back';
+
+export type CheckoutStatus = 'idle' | 'checking' | 'opening' | 'verifying';
+
+export type CustomerDetails = {
+	name: string;
+	email: string;
+	phone: string;
+	address1: string;
+	address2: string;
+	postOffice: string;
+	city: string;
+	state: string;
+	postalCode: string;
+};
+
+type CreateOrderResponse = {
+	order_id: string;
+	amount: number;
+	currency: string;
+	key_id: string;
+	name: string;
+	description: string;
+	prefill: { name: string; email: string; contact: string };
+};
+
+type RazorpaySuccessResponse = {
+	razorpay_order_id: string;
+	razorpay_payment_id: string;
+	razorpay_signature: string;
+};
+
+type RazorpayInstance = {
+	open: () => void;
+	on: (event: 'payment.failed', handler: (response: { error?: { description?: string } }) => void) => void;
+};
+
+type RazorpayCheckoutOptions = {
+	key: string;
+	amount: number;
+	currency: string;
+	name: string;
+	description: string;
+	order_id: string;
+	prefill: CreateOrderResponse['prefill'];
+	theme: { color: string };
+	config: { display: { language: 'en' } };
+	modal: { ondismiss: () => void };
+	handler: (response: RazorpaySuccessResponse) => void;
+};
+
+declare global {
+	interface Window {
+		Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayInstance;
+	}
+}
+
+const loadRazorpayCheckout = (): Promise<void> => new Promise((resolve, reject) => {
+	if (window.Razorpay) {
+		resolve();
+		return;
+	}
+
+	const existing = document.getElementById('razorpay-checkout-js') as HTMLScriptElement | null;
+	const script = existing ?? document.createElement('script');
+	const onLoad = () => window.Razorpay ? resolve() : reject(new Error('Razorpay checkout could not be loaded.'));
+	const onError = () => reject(new Error('Could not load Razorpay. Check your connection and try again.'));
+
+	script.addEventListener('load', onLoad, { once: true });
+	script.addEventListener('error', onError, { once: true });
+	if (!existing) {
+		script.id = 'razorpay-checkout-js';
+		script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+		script.async = true;
+		document.head.appendChild(script);
+	}
+});
+
+const responseError = async (response: Response): Promise<string> => {
+	const body = await response.json().catch(() => null) as { error?: string; message?: string } | null;
+	return body?.error || body?.message || 'Secure checkout could not be started. Please try again.';
+};
+
+export function useEcommerceCheckout() {
+	const { lines, clear, totalInCents, currencyInfo } = useCart();
+	const [status, setStatus] = useStateResetOnBack<CheckoutStatus>('idle');
+	const [error, setError] = useState<string | null>(null);
+
+	const start = useCallback(async (customer: CustomerDetails) => {
+		if (!lines.length || status !== 'idle') return;
+
+		setStatus('checking');
+		setError(null);
+
+		try {
+			const orderResponse = await fetch('/api/create-order', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					items: lines.map((line: CartLine) => ({
+						productId: line.productId,
+						variantId: line.variantId,
+						quantity: line.quantity,
+					})),
+					customer,
+				}),
+			});
+			if (!orderResponse.ok) throw new Error(await responseError(orderResponse));
+
+			const order = await orderResponse.json() as CreateOrderResponse;
+			if (currencyInfo?.code?.toUpperCase() !== 'INR' || order.amount !== totalInCents) {
+				throw new Error('The bag price or currency has changed. Refresh your bag and review the updated total before paying.');
+			}
+			setStatus('opening');
+			await loadRazorpayCheckout();
+
+			if (!window.Razorpay) throw new Error('Razorpay checkout is unavailable. Please try again.');
+
+			const checkout = new window.Razorpay({
+				key: order.key_id,
+				amount: order.amount,
+				currency: order.currency,
+				name: order.name,
+				description: order.description,
+				order_id: order.order_id,
+				prefill: order.prefill,
+				theme: { color: '#28543a' },
+				config: { display: { language: 'en' } },
+				modal: {
+					ondismiss: () => {
+						setStatus('idle');
+						setError('Payment was cancelled. Your bag is still saved.');
+					},
+				},
+				handler: async payment => {
+					setStatus('verifying');
+					setError(null);
+
+					try {
+						const verification = await fetch('/api/verify-payment', {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify(payment),
+						});
+						if (!verification.ok) throw new Error(await responseError(verification));
+
+						clear();
+						window.location.assign('/checkout/success?payment=razorpay');
+					} catch (verificationError) {
+						setError(verificationError instanceof Error ? verificationError.message : 'We could not verify the payment. Please contact Vedya before retrying.');
+						setStatus('idle');
+					}
+				},
+			});
+
+			checkout.on('payment.failed', result => {
+				setError(result.error?.description || 'Payment did not go through. Your bag is still saved.');
+				setStatus('idle');
+			});
+			checkout.open();
+		} catch (checkoutError) {
+			setError(checkoutError instanceof Error ? checkoutError.message : 'Secure checkout could not be started. Please try again.');
+			setStatus('idle');
+		}
+	}, [lines, clear, totalInCents, currencyInfo, status]);
+
+	return {
+		start,
+		status,
+		isBusy: status !== 'idle',
+		error,
+	};
+}
