@@ -1,6 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import Razorpay from 'razorpay';
 import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
+import { orderDatabaseEnabled } from '@/lib/database.server';
+import { recordCapturedPayment } from '@/lib/order-repository.server';
+import { getOrderDelivery } from '@/lib/order-delivery';
 
 type VerifyPaymentInput = {
 	razorpay_order_id?: unknown;
@@ -62,7 +65,19 @@ export const action = withApi(async ({ request }) => {
 			return apiError(409, 'The payment has not been captured yet. Please contact Vedya before retrying.');
 		}
 
-		return json({ verified: true, order_id: order.id, payment_id: payment.id, amount: payment.amount, currency: payment.currency });
+		let orderRecordPending = false;
+		if (orderDatabaseEnabled()) {
+			try {
+				await recordCapturedPayment({ razorpayOrderId: order.id, razorpayPaymentId: payment.id,
+					totalPaise: Number(payment.amount), delivery: getOrderDelivery(order) });
+			} catch {
+				// Payment has already succeeded. Do not tell the customer to pay again.
+				orderRecordPending = true;
+				console.error('Captured payment needs order database reconciliation', { orderId: order.id, paymentId: payment.id });
+			}
+		}
+		return json({ verified: true, order_id: order.id, payment_id: payment.id, amount: payment.amount, currency: payment.currency,
+			...(orderRecordPending && { order_record_pending: true }) });
 	} catch (error) {
 		if (statusCodeOf(error) === 401) return apiError(401, 'Razorpay rejected the server credentials. Check the configured API keys.');
 

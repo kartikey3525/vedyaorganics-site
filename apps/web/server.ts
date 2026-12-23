@@ -271,6 +271,12 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 }
 
 void (async () => {
+	if (process.env.ORDER_DATABASE_CHECK_ON_START === 'true') {
+		const check = spawn(process.execPath, [path.join(appDirectory, 'scripts/check-order-database.mjs')], {
+			cwd: appDirectory, stdio: 'inherit', env: process.env, windowsHide: true,
+		});
+		check.on('error', () => console.error('[orders] Could not start database check'));
+	}
 	closeDependencies = isDevelopment ? await serveDevelopment() : await serveProduction();
 })().catch((error: unknown) => {
 	console.error('[server] startup failed', error);

@@ -5,6 +5,8 @@ import { getProduct, getProductQuantities } from '@/api/ecommerce-api';
 import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
 import { clientIdentifier, createRateLimiter } from '@/lib/rate-limit.server';
 import { getVedyaGheePriceInPaise } from '@/data/site-pricing';
+import { orderDatabaseEnabled } from '@/lib/database.server';
+import { savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
 
 type CreateOrderInput = {
 	items?: unknown;
@@ -81,6 +83,7 @@ export const action = withApi(async ({ request }) => {
 		const productById = new Map(products);
 		let amount = 0;
 		const orderLines: string[] = [];
+		const orderItems: OrderItemSnapshot[] = [];
 		const razorpayLineItems: MagicCheckoutLineItem[] = [];
 
 		for (const item of items) {
@@ -111,6 +114,8 @@ export const action = withApi(async ({ request }) => {
 			const lineNumber = razorpayLineItems.length + 1;
 			const safeProductId = item.productId.replace(/[^A-Za-z0-9]/g, '').slice(0, 48) || `product${lineNumber}`;
 			const safeVariantId = item.variantId.replace(/[^A-Za-z0-9]/g, '').slice(0, 48) || `variant${lineNumber}`;
+			orderItems.push({ productId: item.productId, variantId: item.variantId, name: itemDescription.slice(0, 255),
+				sku: `${safeProductId}${safeVariantId}`.slice(0, 96), quantity: item.quantity, unitPricePaise: unitAmount });
 			razorpayLineItems.push({
 				type: 'e-commerce',
 				sku: `${safeProductId}${safeVariantId}`.slice(0, 96),
@@ -151,6 +156,15 @@ export const action = withApi(async ({ request }) => {
 				store: 'Vedya Organics',
 			},
 		});
+
+		if (orderDatabaseEnabled()) {
+			try {
+				await savePendingPrepaidOrder({ razorpayOrderId: order.id, totalPaise: amount, items: orderItems });
+			} catch {
+				console.error('Order database write failed during checkout creation', { orderId: order.id });
+				return apiError(503, 'We could not save this order. Please try again later.');
+			}
+		}
 
 		return json({
 			order_id: order.id,
