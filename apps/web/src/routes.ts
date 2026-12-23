@@ -14,6 +14,7 @@ export default [
 	route('robots.txt', 'routes/robots.txt.ts'),
 	route('api/health', 'routes/api.health.ts'),
 	route('api/pincode', 'routes/api.pincode.ts'),
+	route('api/location', 'routes/api.location.ts'),
 	route('api/create-order', 'routes/api.create-order.ts'),
 	route('api/verify-payment', 'routes/api.verify-payment.ts'),
 	route('api/*', 'routes/api.$.ts'),

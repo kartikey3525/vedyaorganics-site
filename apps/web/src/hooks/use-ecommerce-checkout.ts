@@ -4,18 +4,6 @@ import { useStateResetOnBack } from '@/hooks/use-state-reset-on-back';
 
 export type CheckoutStatus = 'idle' | 'checking' | 'opening' | 'verifying';
 
-export type CustomerDetails = {
-	name: string;
-	email: string;
-	phone: string;
-	address1: string;
-	address2: string;
-	postOffice: string;
-	city: string;
-	state: string;
-	postalCode: string;
-};
-
 type CreateOrderResponse = {
 	order_id: string;
 	amount: number;
@@ -23,7 +11,6 @@ type CreateOrderResponse = {
 	key_id: string;
 	name: string;
 	description: string;
-	prefill: { name: string; email: string; contact: string };
 };
 
 type RazorpaySuccessResponse = {
@@ -44,7 +31,6 @@ type RazorpayCheckoutOptions = {
 	name: string;
 	description: string;
 	order_id: string;
-	prefill: CreateOrderResponse['prefill'];
 	theme: { color: string };
 	config: { display: { language: 'en' } };
 	modal: { ondismiss: () => void };
@@ -88,7 +74,7 @@ export function useEcommerceCheckout() {
 	const [status, setStatus] = useStateResetOnBack<CheckoutStatus>('idle');
 	const [error, setError] = useState<string | null>(null);
 
-	const start = useCallback(async (customer: CustomerDetails) => {
+	const start = useCallback(async () => {
 		if (!lines.length || status !== 'idle') return;
 
 		setStatus('checking');
@@ -104,7 +90,6 @@ export function useEcommerceCheckout() {
 						variantId: line.variantId,
 						quantity: line.quantity,
 					})),
-					customer,
 				}),
 			});
 			if (!orderResponse.ok) throw new Error(await responseError(orderResponse));
@@ -125,7 +110,6 @@ export function useEcommerceCheckout() {
 				name: order.name,
 				description: order.description,
 				order_id: order.order_id,
-				prefill: order.prefill,
 				theme: { color: '#28543a' },
 				config: { display: { language: 'en' } },
 				modal: {

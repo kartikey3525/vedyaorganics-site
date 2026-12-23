@@ -2,12 +2,8 @@ import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
 
 type PincodeInput = { pincode?: unknown };
 type IndiaPostOffice = {
-	Name?: string;
-	Block?: string;
 	District?: string;
 	State?: string;
-	Circle?: string;
-	Pincode?: string;
 };
 
 export const action = withApi(async ({ request }) => {
@@ -33,19 +29,17 @@ export const action = withApi(async ({ request }) => {
 			return apiError(404, 'We could not find that PIN code. Check it or enter your address manually.');
 		}
 
-		const offices = (record.PostOffice as IndiaPostOffice[]).flatMap(office => {
-			if (typeof office.Name !== 'string' || typeof office.District !== 'string' || typeof office.State !== 'string') return [];
+		const areas = (record.PostOffice as IndiaPostOffice[]).flatMap(office => {
+			if (typeof office.District !== 'string' || typeof office.State !== 'string') return [];
 			return [{
-				name: office.Name.slice(0, 120),
 				district: office.District.slice(0, 120),
 				state: office.State.slice(0, 120),
-				block: typeof office.Block === 'string' ? office.Block.slice(0, 120) : '',
-				pincode,
 			}];
 		});
-		if (!offices.length) return apiError(404, 'We could not find that PIN code. Check it or enter your address manually.');
+		const uniqueAreas = [...new Map(areas.map(area => [`${area.district.toLocaleLowerCase()}|${area.state.toLocaleLowerCase()}`, area])).values()];
+		if (!uniqueAreas.length) return apiError(404, 'We could not find that PIN code. Check it or enter your address manually.');
 
-		return json({ offices });
+		return json({ areas: uniqueAreas });
 	} catch {
 		return apiError(502, 'PIN code lookup is temporarily unavailable. You can still enter your address manually.');
 	}

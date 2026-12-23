@@ -1,25 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import Razorpay from 'razorpay';
+import type { Orders } from 'razorpay/dist/types/orders';
 import { getProduct, getProductQuantities } from '@/api/ecommerce-api';
 import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
 import { clientIdentifier, createRateLimiter } from '@/lib/rate-limit.server';
 import { getVedyaGheePriceInPaise } from '@/data/site-pricing';
 
-type CustomerDetails = {
-	name?: unknown;
-	email?: unknown;
-	phone?: unknown;
-	address1?: unknown;
-	address2?: unknown;
-	postOffice?: unknown;
-	city?: unknown;
-	state?: unknown;
-	postalCode?: unknown;
-};
-
 type CreateOrderInput = {
 	items?: unknown;
-	customer?: CustomerDetails;
 };
 
 type RequestedItem = {
@@ -28,8 +16,9 @@ type RequestedItem = {
 	quantity: number;
 };
 
-const cleanText = (value: unknown, maxLength: number): string =>
-	typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, maxLength) : '';
+type MagicCheckoutLineItem = Pick<Orders.LineItems,
+	'type' | 'sku' | 'variant_id' | 'price' | 'offer_price' | 'tax_amount' | 'quantity' | 'name' | 'description'
+> & Partial<Pick<Orders.LineItems, 'weight' | 'dimensions' | 'image_url' | 'product_url'>>;
 
 const validId = (value: unknown): value is string =>
 	typeof value === 'string' && /^[\w-]{1,120}$/.test(value);
@@ -86,29 +75,13 @@ export const action = withApi(async ({ request }) => {
 	}
 	const items = [...combinedItems.values()];
 
-	const customer = input.customer;
-	const name = cleanText(customer?.name, 100);
-	const email = cleanText(customer?.email, 254).toLowerCase();
-	const phone = cleanText(customer?.phone, 20).replace(/[\s()-]/g, '');
-	const address1 = cleanText(customer?.address1, 180);
-	const address2 = cleanText(customer?.address2, 180);
-	const postOffice = cleanText(customer?.postOffice, 120);
-	const city = cleanText(customer?.city, 100);
-	const state = cleanText(customer?.state, 100);
-	const postalCode = cleanText(customer?.postalCode, 12);
-
-	if (name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-		|| !/^\+?\d{10,15}$/.test(phone) || `${address1} ${address2}`.trim().length < 5
-		|| city.length < 2 || state.length < 2 || !/^\d{6}$/.test(postalCode)) {
-		return apiError(400, 'Enter a valid name, email, phone number and complete delivery address.');
-	}
-
 	try {
 		const productIds = [...new Set(items.map(item => item.productId))];
 		const products = await Promise.all(productIds.map(async productId => [productId, await getProduct(productId)] as const));
 		const productById = new Map(products);
 		let amount = 0;
 		const orderLines: string[] = [];
+		const razorpayLineItems: MagicCheckoutLineItem[] = [];
 
 		for (const item of items) {
 			const product = productById.get(item.productId);
@@ -133,7 +106,25 @@ export const action = withApi(async ({ request }) => {
 			}
 
 			amount += unitAmount * item.quantity;
-			orderLines.push(`${item.quantity} x ${product.title} ${variant.title}`.trim());
+			const itemDescription = `${product.title} ${variant.title}`.trim();
+			orderLines.push(`${item.quantity} x ${itemDescription}`);
+			const lineNumber = razorpayLineItems.length + 1;
+			const safeProductId = item.productId.replace(/[^A-Za-z0-9]/g, '').slice(0, 48) || `product${lineNumber}`;
+			const safeVariantId = item.variantId.replace(/[^A-Za-z0-9]/g, '').slice(0, 48) || `variant${lineNumber}`;
+			razorpayLineItems.push({
+				type: 'e-commerce',
+				sku: `${safeProductId}${safeVariantId}`.slice(0, 96),
+				variant_id: safeVariantId,
+				price: String(variant.price_in_cents),
+				offer_price: String(unitAmount),
+				tax_amount: 0,
+				quantity: item.quantity,
+				name: product.title.slice(0, 120),
+				description: variant.title.slice(0, 256),
+				weight: String(variant.weight ?? 0),
+				...(product.image && { image_url: product.image }),
+				product_url: new URL(`/product/${encodeURIComponent(product.url_handle)}`, request.url).toString(),
+			});
 		}
 
 		if (!Number.isSafeInteger(amount) || amount < 100) {
@@ -149,21 +140,13 @@ export const action = withApi(async ({ request }) => {
 			}
 		}
 
-		const phoneForRazorpay = phone.startsWith('+') ? phone : `+91${phone}`;
 		const order = await credentials.client.orders.create({
 			amount,
 			currency: 'INR',
 			receipt: `vedya_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+			line_items_total: amount,
+			line_items: razorpayLineItems as unknown as Orders.LineItems[],
 			notes: {
-				customer_name: name,
-				customer_email: email,
-				customer_phone: phoneForRazorpay,
-				shipping_address1: address1,
-				...(address2 && { shipping_address2: address2 }),
-				...(postOffice && { shipping_post_office: postOffice }),
-				shipping_city: city,
-				shipping_state: state,
-				shipping_postal_code: postalCode,
 				items: orderLines.join('; ').slice(0, 256),
 				store: 'Vedya Organics',
 			},
@@ -176,7 +159,6 @@ export const action = withApi(async ({ request }) => {
 			key_id: credentials.keyId,
 			name: 'Vedya Organics',
 			description: orderLines.join(', ').slice(0, 120),
-			prefill: { name, email, contact: phoneForRazorpay },
 		});
 	} catch (error) {
 		if (statusCodeOf(error) === 401) return apiError(401, 'Razorpay rejected the server credentials. Check the configured API keys.');

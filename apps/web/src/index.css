@@ -164,6 +164,8 @@ summary svg {flex-shrink:0;}
 .checkout-address-row {display:grid;grid-template-columns:1fr 1fr;gap:12px;}
 .checkout-privacy {font-size:10px;line-height:1.6;color:var(--quiet);}
 .checkout-error {padding:12px;border:1px solid #a94442;border-radius:8px;color:#8b2624;font-size:12px;overflow-wrap:anywhere;}
+.checkout-location-privacy {font-size:10px!important;line-height:1.5;color:var(--quiet);margin:12px 0 8px;}
+.checkout-location-button {margin:0 0 8px;}
 .cart-summary h2 {font:500 23px Archivo,sans-serif;}
 .cart-summary>div {display:flex;justify-content:space-between;gap:15px;font-size:14px;}
 .cart-summary p {font-size:12px;}
