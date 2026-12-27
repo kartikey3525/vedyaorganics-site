@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { Check, ArrowUpRight, ShoppingBag } from 'lucide-react';
 import { useCart } from '@/hooks/use-ecommerce-cart';
+import { SavedOrderNotice } from '@/components/saved-order-notice';
 
 export function CheckoutResult({ success, recordPending = false, cashOnDelivery = false, trackingHref }: {
 	success: boolean; recordPending?: boolean; cashOnDelivery?: boolean; trackingHref?: string;
@@ -27,5 +28,6 @@ export function CheckoutResult({ success, recordPending = false, cashOnDelivery 
 			{success ? 'Back to the collection' : 'Return to your bag'}<ArrowUpRight size={18}/>
 		</Link>
 		{success && trackingHref && <p><Link className="underlined-link" to={trackingHref}>Track your order</Link></p>}
+		{success && !recordPending && trackingHref && <SavedOrderNotice trackingHref={trackingHref}/>}
 	</main>;
 }

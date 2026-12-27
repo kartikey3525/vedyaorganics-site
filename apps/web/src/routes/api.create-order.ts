@@ -8,6 +8,7 @@ import { getVedyaGheePriceInPaise, isLocalDevelopmentUrl, isLocalTestJar } from 
 import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
 import { saveCodAdvanceIntent, savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
 import type { OrderDelivery } from '@/lib/order-delivery';
+import { getCodAmounts } from '@/lib/cod-pricing';
 
 type CreateOrderInput = {
 	items?: unknown;
@@ -196,16 +197,15 @@ export const action = withApi(async ({ request }) => {
 		}
 
 		if (paymentMethod === 'cod' && delivery) {
-			const depositPaise = 10000;
-			if (amount <= depositPaise) return apiError(422, 'COD orders must be more than ₹100 because ₹100 is collected upfront.');
+			const { totalPaise: codTotalPaise, prepaidPaise: depositPaise, codDuePaise } = getCodAmounts(amount);
 			const order = await credentials.client.orders.create({
 				amount: depositPaise,
 				currency: 'INR',
 				receipt: `vedya_cod_${randomUUID().replaceAll('-', '').slice(0, 20)}`,
-				notes: { store: 'Vedya Organics', checkout_flow: 'cod_advance', order_total_paise: String(amount), cod_due_paise: String(amount - depositPaise) },
+				notes: { store: 'Vedya Organics', checkout_flow: 'cod_advance', order_total_paise: String(codTotalPaise), cod_due_paise: String(codDuePaise) },
 			});
 			try {
-				await saveCodAdvanceIntent({ razorpayOrderId: order.id, totalPaise: amount, depositPaise, items: orderItems, delivery });
+				await saveCodAdvanceIntent({ razorpayOrderId: order.id, totalPaise: codTotalPaise, depositPaise, items: orderItems, delivery });
 			} catch {
 				console.error('COD advance intent could not be saved', { razorpayOrderId: order.id });
 				return apiError(503, 'We could not prepare this COD order. Please try again later.');

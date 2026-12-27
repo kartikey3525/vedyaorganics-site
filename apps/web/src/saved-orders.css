@@ -1,0 +1,28 @@
+.saved-order-dialog {
+  width: min(440px, calc(100vw - 32px));
+  margin: auto;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: 0 16px 50px #233d2c33;
+}
+.saved-order-dialog::backdrop { background: #17271dcc; }
+.saved-order-dialog h2, .saved-orders-list h2 { font: 600 22px Archivo, sans-serif; margin-bottom: 12px; }
+.saved-order-dialog p { margin-bottom: 22px; line-height: 1.5; }
+.saved-order-actions { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.saved-orders-list { margin: 24px 0; max-width: 650px; }
+.saved-orders-list li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.saved-orders-list button { text-decoration: underline; color: var(--quiet); }
+.track-order h1 { font: 700 clamp(32px, 4vw, 57px)/1.15 Archivo, sans-serif; margin: 16px 0; }
+.track-order-form, .track-order-card { max-width: 650px; margin-top: 24px; }
+.track-order-form { display: grid; gap: 12px; }
+.track-order-form label { display: grid; gap: 6px; }
+.track-order-form input { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--cream); }
+.track-order-card { padding: 24px; background: var(--cream); border: 1px solid var(--line); border-radius: 14px; overflow-wrap: anywhere; }
+.track-order-card p, .track-order-card h3 { margin: 12px 0; }
+.tracking-stages { display: grid; gap: 9px; margin: 20px 0; }
+.tracking-stages li { display: flex; gap: 10px; align-items: center; color: var(--quiet); }
+.tracking-stages li.is-complete { color: var(--ink); font-weight: 600; }
+.tracking-stages li span { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; }

@@ -76,6 +76,10 @@ export const action = withApi(async ({ request }) => {
 				if (localRequest && !localMysqlTestConfigured()) throw new Error('Local MySQL test is not configured');
 				orderNumber = await completeCodAdvancePayment({ razorpayOrderId: order.id,
 					razorpayPaymentId: payment.id, depositPaise: Number(payment.amount) });
+				if (orderNumber && shiprocketConfigured()) {
+					try { await enqueueAndProcessShipment(orderNumber); }
+					catch { console.error('COD order needs Shiprocket fulfillment review', { orderNumber }); }
+				}
 				if (!orderNumber) {
 					await recordCapturedPayment({ razorpayOrderId: order.id, razorpayPaymentId: payment.id,
 						totalPaise: Number(payment.amount), delivery: getOrderDelivery(order) });

@@ -10,6 +10,7 @@ import {
 } from 'react-router';
 import type { Route } from './+types/root';
 import stylesheet from '@/index.css?url';
+import savedOrdersStylesheet from '@/saved-orders.css?url';
 import { siteOrigin } from '@/lib/site-origin.server';
 import { HorizonsPreviewScripts } from './horizons-preview-scripts';
 import { CartProvider } from '@/hooks/use-ecommerce-cart';
@@ -19,6 +20,7 @@ import { CookieBanner } from '@/components/cookie-banner';
 
 export const links: Route.LinksFunction = () => [
 	{ rel: 'stylesheet', href: stylesheet, precedence: 'default' },
+	{ rel: 'stylesheet', href: savedOrdersStylesheet, precedence: 'default' },
 	{ rel: 'icon', href: '/favicon.png', type: 'image/png' },
 	{ rel: 'preconnect', href: 'https://fonts.googleapis.com' },
 	{

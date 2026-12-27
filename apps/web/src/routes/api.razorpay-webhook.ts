@@ -120,6 +120,7 @@ export const action = withApi(async ({ request }) => {
 		const order = event.payload?.order?.entity;
 		const codOrderNumber = await completeCodAdvancePayment({ razorpayOrderId: orderId,
 			razorpayPaymentId: paymentId, depositPaise: amountPaise });
+		if (codOrderNumber && shiprocketConfigured()) await enqueueAndProcessShipment(codOrderNumber);
 		if (!codOrderNumber) {
 			await recordCapturedPayment({ razorpayOrderId: orderId, razorpayPaymentId: paymentId,
 				totalPaise: amountPaise, delivery: getOrderDelivery(order) });

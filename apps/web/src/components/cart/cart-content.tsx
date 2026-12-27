@@ -84,7 +84,10 @@ export function CartContent() {
 						</form>
 						<details className="cod-checkout">
 							<summary>Cash on delivery</summary>
-							<p>Pay ₹100 securely now to confirm your COD order. The remaining balance is due to the courier on delivery.</p>
+							<p>Pay the ₹100 COD charge online now. Pay the full product amount to the courier on delivery.</p>
+							<div><span>COD charge paid now</span><strong>₹100</strong></div>
+							<div><span>Due to courier</span><strong>{formatCurrency(cart.totalInCents, cart.currencyInfo)}</strong></div>
+							<div><span>COD order total</span><strong>{formatCurrency(cart.totalInCents + 10000, cart.currencyInfo)}</strong></div>
 							<form onSubmit={handleCodCheckout}>
 								<label>Full name<input name="name" autoComplete="name" maxLength={150} required disabled={checkout.isBusy}/></label>
 								<label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required disabled={checkout.isBusy}/></label>

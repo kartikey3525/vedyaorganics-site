@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router';
 import type { Route } from './+types/track-order';
 import { seo } from '@/lib/seo';
 import { BRAND_IMAGE } from '@/constants/brand';
+import { Link } from 'react-router';
+import { readSavedOrders, removeSavedOrder, savedOrderHref, type SavedOrder } from '@/lib/saved-orders';
 
 type TrackingOrder = {
 	orderNumber: string; orderStatus: string; paymentMethod: string; paymentStatus: string; prepaidAmountPaise: number; codDuePaise: number;
@@ -24,6 +26,8 @@ export default function TrackOrderPage() {
 	const [order, setOrder] = useState<TrackingOrder | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
+	const [savedOrders, setSavedOrders] = useState<SavedOrder[]>([]);
+	useEffect(() => { setSavedOrders(readSavedOrders()); }, []);
 
 	const lookup = useCallback(async (number: string, accessToken: string) => {
 		if (!number.trim() || !accessToken.trim()) return;
@@ -60,6 +64,13 @@ export default function TrackOrderPage() {
 		<span className="eyebrow">VEDYA ORGANICS</span>
 		<h1>TRACK YOUR ORDER</h1>
 		<p>Use the private tracking link from your order confirmation to view its latest status.</p>
+		{!orderFromLink && savedOrders.length > 0 && <section className="saved-orders-list" aria-label="Orders saved in this browser">
+			<h2>Saved on this device</h2>
+			<ul>{savedOrders.map(entry => <li key={entry.orderNumber}>
+				<Link className="underlined-link" to={savedOrderHref(entry)}>Track {entry.orderNumber}</Link>
+				<button type="button" onClick={() => setSavedOrders(removeSavedOrder(entry.orderNumber))}>Remove</button>
+			</li>)}</ul>
+		</section>}
 		{!order && <form className="track-order-form" onSubmit={submit}>
 			<label>Order number<input value={orderNumber} onChange={event => setOrderNumber(event.target.value)} autoComplete="off" required/></label>
 			<label>Private tracking code<input value={token} onChange={event => setToken(event.target.value)} autoComplete="off" required/></label>
@@ -70,7 +81,7 @@ export default function TrackOrderPage() {
 			<h2>Order {order.orderNumber}</h2>
 			<p>Placed {new Date(order.createdAt).toLocaleDateString()}</p>
 			<p><strong>Payment:</strong> {order.paymentMethod === 'cod_advance' ? 'COD with ₹100 advance' : order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Online'} — {order.paymentStatus.replaceAll('_', ' ')}</p>
-			{order.paymentMethod === 'cod_advance' && <p>₹{(order.prepaidAmountPaise / 100).toFixed(2)} paid online; ₹{(order.codDuePaise / 100).toFixed(2)} due to the courier.</p>}
+			{order.paymentMethod === 'cod_advance' && <p>₹{(order.prepaidAmountPaise / 100).toFixed(2)} paid online. ₹{(order.codDuePaise / 100).toFixed(2)} due to the courier.</p>}
 			{terminal ? <p className="track-terminal">{order.orderStatus}</p> : <ol className="tracking-stages">
 				{stages.map((stage, index) => <li key={stage} className={index <= stageIndex ? 'is-complete' : ''}>
 					<span aria-hidden="true">{index <= stageIndex ? '✓' : index + 1}</span>{stage}

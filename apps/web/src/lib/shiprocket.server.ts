@@ -9,11 +9,28 @@ const base = 'https://apiv2.shiprocket.in/v1/external';
 const credentials = () => ({ email: process.env.SHIPROCKET_EMAIL, password: process.env.SHIPROCKET_PASSWORD,
 	pickup: process.env.SHIPROCKET_PICKUP_LOCATION, webhookKey: process.env.SHIPROCKET_WEBHOOK_KEY });
 
+class ShiprocketRequestError extends Error {
+	constructor(readonly operation: string, readonly status: number) {
+		super(`Shiprocket ${operation} failed (${status})`);
+	}
+}
+
+function operationFor(path: string): string {
+	if (path === '/auth/login') return 'login';
+	if (path === '/orders/create/adhoc') return 'create_order';
+	if (path.startsWith('/orders/show/')) return 'order_details';
+	if (path.startsWith('/orders?')) return 'find_order';
+	if (path === '/courier/assign/awb') return 'assign_awb';
+	if (path === '/courier/generate/pickup') return 'request_pickup';
+	return 'request';
+}
+
 async function api<T>(path: string, token: string, body?: unknown, method = 'POST'): Promise<T> {
 	const response = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`,
-		'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+		'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
+		.catch(() => { throw new ShiprocketRequestError(operationFor(path), 0); });
 	const result = await response.json().catch(() => ({})) as T;
-	if (!response.ok) throw new Error(`Shiprocket request failed (${response.status})`);
+	if (!response.ok) throw new ShiprocketRequestError(operationFor(path), response.status);
 	return result;
 }
 
@@ -68,10 +85,12 @@ async function createOrRecoverShiprocketOrder(token: string, order: NonNullable<
 			try {
 				const created = await api<{ order_id?: unknown; shipment_id?: unknown }>('/orders/create/adhoc', token, {
 					order_id: order.orderNumber, order_date: order.orderDate, pickup_location: credentials().pickup,
-					channel_id: '', billing_customer_name: first, billing_last_name: rest.join(' '),
+					billing_customer_name: first, billing_last_name: rest.join(' ') || first,
 					billing_address: order.line1, billing_address_2: order.line2, billing_city: order.city,
 					billing_pincode: order.pincode, billing_state: order.state, billing_country: 'India',
 					billing_email: order.email, billing_phone: order.phone, shipping_is_billing: 1,
+					// For advance COD, subtotal is the product amount still due to the courier.
+					// The separately collected COD charge is recorded in the website invoice.
 					payment_method: order.paymentMethod === 'cod' ? 'COD' : 'Prepaid', sub_total: order.subtotal,
 					length: Number(process.env.SHIPROCKET_PACKAGE_LENGTH_CM || 20),
 					breadth: Number(process.env.SHIPROCKET_PACKAGE_BREADTH_CM || 15),
@@ -82,7 +101,7 @@ async function createOrRecoverShiprocketOrder(token: string, order: NonNullable<
 				shipmentId = idString(created.shipment_id);
 			} catch (error) {
 				// A prior attempt may have reached Shiprocket before its response was lost.
-				const recovered = await findExistingOrder(token, order.orderNumber);
+				const recovered = await findExistingOrder(token, order.orderNumber).catch(() => null);
 				if (!recovered) throw error;
 				shiprocketOrderId = idString(recovered.id);
 				const shipment = recovered.shipments?.[0];
@@ -121,20 +140,28 @@ async function createOrRecoverShiprocketOrder(token: string, order: NonNullable<
 }
 
 async function processClaimedTask(task: NonNullable<Awaited<ReturnType<typeof claimShiprocketFulfillment>>>): Promise<void> {
+	let stage = 'configuration';
 	try {
 		const c = credentials();
 		if (!c.email || !c.password || !c.pickup) throw new Error('Shiprocket is not configured');
+		stage = 'login';
 		const auth = await api<{ token?: string }>('/auth/login', '', { email: c.email, password: c.password });
 		if (!auth.token) throw new Error('Shiprocket authentication failed');
+		stage = 'load_order';
 		const [order, existing] = await Promise.all([
 			getFulfillmentOrder(task.orderNumber), getShiprocketShipmentState(task.orderNumber),
 		]);
 		if (!order) throw new Error('Paid order is missing a complete delivery address');
+		stage = 'fulfillment';
 		await createOrRecoverShiprocketOrder(auth.token, order, existing);
+		stage = 'complete_job';
 		await completeShiprocketFulfillment(task.orderId);
-	} catch {
-		await failShiprocketFulfillment(task.orderId, task.attempt).catch(() => undefined);
-		console.error('Shiprocket fulfillment attempt failed', { orderId: task.orderId, attempt: task.attempt });
+	} catch (error) {
+		const code = error instanceof ShiprocketRequestError
+			? `SHIPROCKET_${error.operation.toUpperCase()}_${error.status || 'NETWORK'}`
+			: `SHIPROCKET_${stage.toUpperCase()}_FAILED`;
+		await failShiprocketFulfillment(task.orderId, task.attempt, code).catch(() => undefined);
+		console.error('Shiprocket fulfillment attempt failed', { orderId: task.orderId, attempt: task.attempt, code });
 	}
 }
 

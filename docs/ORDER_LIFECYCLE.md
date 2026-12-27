@@ -5,13 +5,13 @@
 ## Customer flow
 
 - Prepaid checkout stores the order and item snapshot before requesting payment. Razorpay verification and signed webhook events update the saved payment status.
-- COD checkout collects a fixed ₹100 advance with Razorpay. The server keeps a short-lived checkout intent, but does not create an `orders` row until payment capture is verified. It then writes one `cod_advance` order, marks ₹100 prepaid, and records the remaining balance due on delivery.
+- COD checkout collects a fixed ₹100 charge in addition to the product subtotal with Razorpay. The server keeps a short-lived checkout intent, but does not create an `orders` row until payment capture is verified. It then writes one `cod_advance` order, marks ₹100 prepaid, and records the remaining balance due on delivery.
 - Paid prepaid orders with complete delivery details enter the durable `fulfillment_jobs` queue.
 - Shiprocket order creation uses the stable website order number. A unique database shipment row and a Shiprocket reference lookup help prevent duplicate shipments if a request is retried.
 - Shiprocket callbacks update shipment status and tracking details. The customer can view item and order/shipping status through the private HMAC-protected `/track-order` link; delivery address and contact details are not returned by that tracking API.
 - Temporary fulfillment failures retry with exponential backoff, up to ten attempts, through `POST /api/jobs/shiprocket-retry`.
 
-COD advance orders are deliberately not queued for Shiprocket yet. The public Shiprocket custom-order schema documents COD and `sub_total` but no separate collectable balance, so automatic shipment creation could make the courier collect the full amount after the customer already paid ₹100. Confirm Shiprocket's supported partial-COD representation before enabling this shipment path.
+New COD orders enter the fulfillment queue when the product subtotal equals the amount due on delivery. Shiprocket receives that subtotal as COD. Older orders using the advance as a deduction require manual reconciliation. Confirm the collection amount in Shiprocket before dispatch.
 
 ## Server configuration required
 

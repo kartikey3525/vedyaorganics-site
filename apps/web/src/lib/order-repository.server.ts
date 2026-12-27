@@ -21,21 +21,25 @@ export async function getFulfillmentOrder(orderId: string): Promise<ShiprocketOr
 		const [rows] = await connection.execute<RowDataPacket[]>(
 			`SELECT o.id, o.order_number, o.created_at, o.customer_name, o.customer_email, o.customer_phone,
 			 o.address_line_1, o.address_line_2, o.city, o.state, o.pincode, o.payment_method, o.payment_status, o.order_status,
-			 o.total_paise, oi.product_name, oi.sku, oi.quantity, oi.unit_price_paise
+			 o.total_paise, o.cod_due_paise, o.prepaid_amount_paise, oi.product_name, oi.sku, oi.quantity, oi.unit_price_paise
 			 FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE o.razorpay_order_id = ? OR o.order_number = ?`, [orderId, orderId]);
 		if (!rows.length) return null;
 		const first = rows[0];
 		const prepaidReady = first.payment_method === 'prepaid' && ['paid', 'partially_refunded'].includes(String(first.payment_status));
 		const codReady = first.payment_method === 'cod' && first.payment_status === 'pending'
 			&& ['confirmed', 'Preparing shipment'].includes(String(first.order_status));
-		if ((!prepaidReady && !codReady) || !first.address_line_1
+		const advanceReady = first.payment_method === 'cod_advance' && first.payment_status === 'partially_paid'
+			&& ['confirmed', 'Preparing shipment'].includes(String(first.order_status))
+			&& Number(first.prepaid_amount_paise) === 10000
+			&& Number(first.cod_due_paise) === rows.reduce((sum, row) => sum + Number(row.quantity) * Number(row.unit_price_paise), 0);
+		if ((!prepaidReady && !codReady && !advanceReady) || !first.address_line_1
 			|| !first.customer_name || !first.customer_email || !first.customer_phone || !first.city || !first.state
-			|| !/^[1-9]\\d{5}$/.test(String(first.pincode))) return null;
+			|| !/^[1-9][0-9]{5}$/.test(String(first.pincode))) return null;
 		return { orderNumber: String(first.order_number), orderDate: new Date(first.created_at).toISOString().slice(0, 10),
 			name: String(first.customer_name), email: String(first.customer_email), phone: String(first.customer_phone),
 			line1: String(first.address_line_1), line2: String(first.address_line_2 ?? ''), city: String(first.city),
-			state: String(first.state), pincode: String(first.pincode), paymentMethod: first.payment_method as 'prepaid' | 'cod',
-			subtotal: Number(first.total_paise) / 100,
+			state: String(first.state), pincode: String(first.pincode), paymentMethod: advanceReady ? 'cod' : first.payment_method as 'prepaid' | 'cod',
+			subtotal: Number(advanceReady ? first.cod_due_paise : first.total_paise) / 100,
 			items: rows.map(row => ({ name: String(row.product_name), sku: String(row.sku ?? row.product_name),
 				units: Number(row.quantity), selling_price: Number(row.unit_price_paise) / 100 })) };
 	} finally { connection.release(); }
@@ -93,7 +97,8 @@ export async function saveShiprocketOrderStage(input: { orderNumber: string; shi
 		if (input.awb) {
 			await connection.execute(`UPDATE orders SET order_status = 'Preparing shipment' WHERE id = ? AND
 				((payment_method = 'prepaid' AND payment_status IN ('paid', 'partially_refunded'))
-				OR (payment_method = 'cod' AND payment_status = 'pending'))`, [orders[0].id]);
+				OR (payment_method = 'cod' AND payment_status = 'pending')
+				OR (payment_method = 'cod_advance' AND payment_status = 'partially_paid'))`, [orders[0].id]);
 			await connection.execute(`INSERT INTO order_status_history (order_id, status) SELECT ?, 'Preparing shipment' WHERE NOT EXISTS
 				(SELECT 1 FROM order_status_history WHERE order_id = ? AND status = 'Preparing shipment')`, [orders[0].id, orders[0].id]);
 		}
@@ -111,7 +116,7 @@ export async function enqueueShiprocketFulfillment(razorpayOrderId: string): Pro
 	const connection = await getOrderDatabase().getConnection();
 	try {
 		const [rows] = await connection.execute<RowDataPacket[]>(
-			"SELECT id FROM orders WHERE (razorpay_order_id = ? OR order_number = ?) AND ((payment_method = 'prepaid' AND payment_status IN ('paid', 'partially_refunded')) OR (payment_method = 'cod' AND payment_status = 'pending' AND order_status IN ('confirmed', 'Preparing shipment'))) LIMIT 1",
+			"SELECT id FROM orders WHERE (razorpay_order_id = ? OR order_number = ?) AND ((payment_method = 'prepaid' AND payment_status IN ('paid', 'partially_refunded')) OR (payment_method = 'cod' AND payment_status = 'pending' AND order_status IN ('confirmed', 'Preparing shipment')) OR (payment_method = 'cod_advance' AND payment_status = 'partially_paid' AND order_status IN ('confirmed', 'Preparing shipment'))) LIMIT 1",
 			[razorpayOrderId, razorpayOrderId]);
 		if (!rows[0]) throw new Error('Order is not eligible for prepaid fulfillment');
 		await connection.execute(`INSERT INTO fulfillment_jobs (order_id, state) VALUES (?, 'pending')
@@ -128,7 +133,8 @@ export async function claimShiprocketFulfillment(razorpayOrderId?: string): Prom
 		const [rows] = await connection.execute<RowDataPacket[]>(`SELECT j.id, j.order_id, j.attempt_count, o.order_number
 			FROM fulfillment_jobs j JOIN orders o ON o.id = j.order_id
 			WHERE ((o.payment_method = 'prepaid' AND o.payment_status IN ('paid', 'partially_refunded'))
-			OR (o.payment_method = 'cod' AND o.payment_status = 'pending' AND o.order_status IN ('confirmed', 'Preparing shipment')))
+			OR (o.payment_method = 'cod' AND o.payment_status = 'pending' AND o.order_status IN ('confirmed', 'Preparing shipment'))
+			OR (o.payment_method = 'cod_advance' AND o.payment_status = 'partially_paid' AND o.order_status IN ('confirmed', 'Preparing shipment')))
 			AND j.attempt_count < 10
 			AND ((j.state IN ('pending', 'failed') AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= CURRENT_TIMESTAMP))
 			OR (j.state = 'processing' AND j.lease_expires_at < CURRENT_TIMESTAMP)) ${specific}
@@ -148,11 +154,11 @@ export async function completeShiprocketFulfillment(orderId: string): Promise<vo
 	await getOrderDatabase().execute("UPDATE fulfillment_jobs SET state = 'complete', lease_expires_at = NULL, next_attempt_at = NULL, last_error_code = NULL WHERE order_id = ?", [orderId]);
 }
 
-export async function failShiprocketFulfillment(orderId: string, attempt: number): Promise<void> {
+export async function failShiprocketFulfillment(orderId: string, attempt: number, errorCode = 'SHIPROCKET_ATTEMPT_FAILED'): Promise<void> {
 	const delayMinutes = Math.min(60, 2 ** Math.max(0, attempt - 1));
 	await getOrderDatabase().execute(`UPDATE fulfillment_jobs SET state = 'failed', lease_expires_at = NULL,
 		next_attempt_at = IF(attempt_count >= 10, NULL, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL ? MINUTE)),
-		last_error_code = 'SHIPROCKET_ATTEMPT_FAILED' WHERE order_id = ?`, [delayMinutes, orderId]);
+		last_error_code = ? WHERE order_id = ?`, [delayMinutes, errorCode, orderId]);
 }
 
 export async function updateShipmentFromWebhook(input: { awb: string; shiprocketOrderId: string; status: string; trackingUrl?: string }): Promise<void> {
@@ -275,6 +281,12 @@ export async function completeCodAdvancePayment(input: {
 			[String(intent.id), item.productId, item.variantId, item.name, item.sku, item.quantity, item.unitPricePaise, item.unitPricePaise * item.quantity]);
 		}
 		await connection.execute("INSERT INTO order_status_history (order_id, status) VALUES (?, 'COD advance paid; balance due on delivery')", [String(intent.id)]);
+		// Only queue orders whose product subtotal equals the courier collection amount.
+		// Older orders used the advance as a deduction and need individual reconciliation.
+		const itemTotal = items.reduce((sum, item) => sum + item.unitPricePaise * item.quantity, 0);
+		if (duePaise === itemTotal) {
+			await connection.execute("INSERT INTO fulfillment_jobs (order_id, state) VALUES (?, 'pending')", [String(intent.id)]);
+		}
 		await connection.execute("UPDATE cod_advance_intents SET status = 'completed', delivery_json = NULL, items_json = NULL WHERE id = ?", [String(intent.id)]);
 		await connection.commit();
 		return String(intent.order_number);
