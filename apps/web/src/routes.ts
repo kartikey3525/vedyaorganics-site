@@ -7,6 +7,7 @@ export default [
  route('cart', 'routes/cart.tsx'),
  route('checkout/success', 'routes/checkout.success.tsx'),
  route('checkout/cancelled', 'routes/checkout.cancelled.tsx'),
+	route('track-order', 'routes/track-order.tsx'),
  route('policies', 'routes/policies.tsx'),
  route('llms.txt', 'routes/llms.txt.ts'),
  
@@ -17,5 +18,9 @@ export default [
 	route('api/location', 'routes/api.location.ts'),
 	route('api/create-order', 'routes/api.create-order.ts'),
 	route('api/verify-payment', 'routes/api.verify-payment.ts'),
+	route('api/hooks/payment-events', 'routes/api.razorpay-webhook.ts'),
+	route('api/hooks/parcel-events', 'routes/api.shiprocket-webhook.ts'),
+	route('api/jobs/shiprocket-retry', 'routes/api.shiprocket-retry.ts'),
+	route('api/track-order', 'routes/api.track-order.ts'),
 	route('api/*', 'routes/api.$.ts'),
 ] satisfies RouteConfig;

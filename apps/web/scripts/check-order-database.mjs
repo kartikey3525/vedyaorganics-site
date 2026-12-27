@@ -17,10 +17,12 @@ if (!DB_HOST || !DB_USER || !DB_PASSWORD || !DB_NAME || !Number.isInteger(port) 
 		stage = 'order_items';
 		await connection.query('SELECT id, order_id, unit_price_paise FROM order_items LIMIT 0');
 		stage = 'shipments';
-		await connection.query('SELECT id, order_id, shipment_status FROM shipments LIMIT 0');
+		await connection.query('SELECT id, order_id, shipment_status, pickup_requested_at FROM shipments LIMIT 0');
+		stage = 'fulfillment_jobs';
+		await connection.query('SELECT id, order_id, state, attempt_count, next_attempt_at, lease_expires_at FROM fulfillment_jobs LIMIT 0');
 		stage = 'order_status_history';
 		await connection.query('SELECT id, order_id, status FROM order_status_history LIMIT 0');
-		console.log('VEDYA order database connected. All four tables are available.');
+		console.log('VEDYA order database connected. All five tables are available.');
 	} catch (error) {
 		const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : 'UNKNOWN';
 		console.error(`Database check failed. Stage: ${stage}. Code: ${code}.`);

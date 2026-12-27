@@ -19,6 +19,11 @@ type RazorpaySuccessResponse = {
 	razorpay_signature: string;
 };
 
+export type CodDeliveryInput = {
+	name: string; email: string; phone: string; line1: string; line2: string;
+	city: string; state: string; pincode: string;
+};
+
 type RazorpayInstance = {
 	open: () => void;
 	on: (event: 'payment.failed', handler: (response: { error?: { description?: string } }) => void) => void;
@@ -129,9 +134,14 @@ export function useEcommerceCheckout() {
 							body: JSON.stringify(payment),
 						});
 						if (!verification.ok) throw new Error(await responseError(verification));
+						const result = await verification.json() as {
+							order_record_pending?: boolean; order_number?: string; tracking_token?: string;
+						};
 
 						clear();
-						window.location.assign('/checkout/success?payment=razorpay');
+						const tracking = result.order_number && result.tracking_token
+							? `&order=${encodeURIComponent(result.order_number)}&token=${encodeURIComponent(result.tracking_token)}` : '';
+						window.location.assign(`/checkout/success?payment=razorpay${result.order_record_pending ? '&record=pending' : ''}${tracking}`);
 					} catch (verificationError) {
 						setError(verificationError instanceof Error ? verificationError.message : 'We could not verify the payment. Please contact Vedya before retrying.');
 						setStatus('idle');
@@ -150,8 +160,34 @@ export function useEcommerceCheckout() {
 		}
 	}, [lines, clear, totalInCents, currencyInfo, status]);
 
+	const startCod = useCallback(async (delivery: CodDeliveryInput) => {
+		if (!lines.length || status !== 'idle') return;
+		setStatus('checking');
+		setError(null);
+		try {
+			const response = await fetch('/api/create-order', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					payment_method: 'cod',
+					delivery,
+					items: lines.map((line: CartLine) => ({ productId: line.productId, variantId: line.variantId, quantity: line.quantity })),
+				}),
+			});
+			if (!response.ok) throw new Error(await responseError(response));
+			const order = await response.json() as { order_number?: string; tracking_token?: string };
+			if (!order.order_number || !order.tracking_token) throw new Error('We could not confirm the COD order. Please contact Vedya before retrying.');
+			clear();
+			window.location.assign(`/checkout/success?payment=cod&order=${encodeURIComponent(order.order_number)}&token=${encodeURIComponent(order.tracking_token)}`);
+		} catch (checkoutError) {
+			setError(checkoutError instanceof Error ? checkoutError.message : 'We could not place the COD order. Please try again.');
+			setStatus('idle');
+		}
+	}, [lines, clear, status]);
+
 	return {
 		start,
+		startCod,
 		status,
 		isBusy: status !== 'idle',
 		error,

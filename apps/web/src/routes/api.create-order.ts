@@ -4,12 +4,17 @@ import type { Orders } from 'razorpay/dist/types/orders';
 import { getProduct, getProductQuantities } from '@/api/ecommerce-api';
 import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
 import { clientIdentifier, createRateLimiter } from '@/lib/rate-limit.server';
-import { getVedyaGheePriceInPaise } from '@/data/site-pricing';
-import { orderDatabaseEnabled } from '@/lib/database.server';
-import { savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
+import { getVedyaGheePriceInPaise, isLocalDevelopmentUrl, isLocalTestJar } from '@/data/site-pricing';
+import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
+import { saveCodOrder, savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
+import { enqueueAndProcessShipment, shiprocketConfigured } from '@/lib/shiprocket.server';
+import type { OrderDelivery } from '@/lib/order-delivery';
+import { createOrderTrackingToken } from '@/lib/order-tracking.server';
 
 type CreateOrderInput = {
 	items?: unknown;
+	payment_method?: unknown;
+	delivery?: unknown;
 };
 
 type RequestedItem = {
@@ -53,16 +58,53 @@ const statusCodeOf = (error: unknown): number | undefined => {
 	return Number.isInteger(status) ? status : undefined;
 };
 
+const deliveryFromInput = (value: unknown): OrderDelivery | null => {
+	if (!value || typeof value !== 'object') return null;
+	const raw = value as Record<string, unknown>;
+	const text = (key: string, max: number): string | null => {
+		if (typeof raw[key] !== 'string') return null;
+		const result = (raw[key] as string).trim();
+		return result && result.length <= max ? result : null;
+	};
+	const name = text('name', 150);
+	const email = text('email', 254)?.toLowerCase() ?? null;
+	const rawPhone = text('phone', 30)?.replace(/[^\d]/g, '') ?? '';
+	const phone = rawPhone.length === 12 && rawPhone.startsWith('91') ? rawPhone.slice(2)
+		: rawPhone.length === 11 && rawPhone.startsWith('0') ? rawPhone.slice(1) : rawPhone;
+	const line1 = text('line1', 255);
+	const line2 = text('line2', 255);
+	const city = text('city', 100);
+	const state = text('state', 100);
+	const pincode = text('pincode', 6);
+	if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^[6-9]\d{9}$/.test(phone)
+		|| !line1 || !city || !state || !pincode || !/^[1-9]\d{5}$/.test(pincode)) return null;
+	return { name, email, phone, line1, line2, city, state, pincode, country: 'IN' };
+};
+
 const allowOrderCreation = createRateLimiter({ maxRequests: 8, windowSeconds: 600 });
 
 export const action = withApi(async ({ request }) => {
 	if (request.method !== 'POST') return apiError(405, 'Method not allowed');
 	if (!(await allowOrderCreation(clientIdentifier(request)))) return apiError(429, 'Please wait before starting another checkout.');
 
-	const credentials = razorpayCredentials();
-	if (!credentials) return apiError(503, 'Online payments are not configured yet.');
+	const localRequest = isLocalDevelopmentUrl(request.url);
+	const localMysqlTest = localRequest && localMysqlTestConfigured();
+	if (localRequest && localMysqlTestRequested() && !localMysqlTest) {
+		return apiError(503, 'Configure the MySQL order database for the local test.');
+	}
+	if (!localMysqlTest && !orderDatabaseEnabled()) return apiError(503, 'Order saving is not enabled. Please try again later.');
+	if (!process.env.ORDER_TRACKING_SECRET) return apiError(503, 'Secure order tracking is not configured.');
 
 	const input = await readJsonBody<CreateOrderInput>(request);
+	const paymentMethod = input.payment_method === undefined ? 'prepaid' : input.payment_method;
+	if (paymentMethod !== 'prepaid' && paymentMethod !== 'cod') return apiError(400, 'Choose a valid payment method.');
+	const credentials = paymentMethod === 'prepaid' ? razorpayCredentials() : null;
+	if (paymentMethod === 'prepaid' && !credentials) return apiError(503, 'Online payments are not configured yet.');
+	const delivery = paymentMethod === 'cod' ? deliveryFromInput(input.delivery) : null;
+	if (paymentMethod === 'cod' && !delivery) return apiError(400, 'Enter complete and valid delivery details for cash on delivery.');
+	if (paymentMethod === 'cod' && !localMysqlTest && !orderDatabaseEnabled()) {
+		return apiError(503, 'Cash on delivery is temporarily unavailable. Please choose online payment.');
+	}
 	if (!Array.isArray(input.items) || input.items.length < 1 || input.items.length > 20
 		|| !input.items.every(validRequestedItem)) {
 		return apiError(400, 'Your bag contains invalid items. Please review it and try again.');
@@ -82,6 +124,7 @@ export const action = withApi(async ({ request }) => {
 		const products = await Promise.all(productIds.map(async productId => [productId, await getProduct(productId)] as const));
 		const productById = new Map(products);
 		let amount = 0;
+		let hasLocalTestJar = false;
 		const orderLines: string[] = [];
 		const orderItems: OrderItemSnapshot[] = [];
 		const razorpayLineItems: MagicCheckoutLineItem[] = [];
@@ -97,11 +140,13 @@ export const action = withApi(async ({ request }) => {
 			if (variant.currency.toUpperCase() !== 'INR') {
 				return apiError(422, 'Razorpay checkout is currently available for INR orders only.');
 			}
+			if (localRequest && isLocalTestJar(product.title)) hasLocalTestJar = true;
 
 			const unitAmount = getVedyaGheePriceInPaise(
 				product.title,
 				[variant.title, ...variant.options.map(option => option.value)].join(' '),
 				variant.currency,
+				localRequest,
 			)
 				?? variant.sale_price_in_cents ?? variant.price_in_cents;
 			if (!Number.isSafeInteger(unitAmount) || unitAmount < 0) {
@@ -135,6 +180,13 @@ export const action = withApi(async ({ request }) => {
 		if (!Number.isSafeInteger(amount) || amount < 100) {
 			return apiError(422, 'The minimum Razorpay payment is ₹1.00.');
 		}
+		if (hasLocalTestJar && !localMysqlTest) {
+			return apiError(503, 'Configure the MySQL order database before paying for the local test jar.');
+		}
+		if (paymentMethod === 'prepaid' && localRequest && credentials?.keyId.startsWith('rzp_live_')
+			&& (!hasLocalTestJar || items.length !== 1 || items[0].quantity !== 1 || amount !== 500)) {
+			return apiError(400, 'Local live payment testing is limited to one INR 5 jar.');
+		}
 
 		const stock = await getProductQuantities({ fields: 'inventory_quantity', product_ids: productIds });
 		const stockByVariant = new Map(stock.variants.map(variant => [variant.id, variant.inventory_quantity]));
@@ -145,6 +197,17 @@ export const action = withApi(async ({ request }) => {
 			}
 		}
 
+		if (paymentMethod === 'cod' && delivery) {
+			const orderNumber = await saveCodOrder({ totalPaise: amount, items: orderItems, delivery });
+			if (shiprocketConfigured()) {
+				try { await enqueueAndProcessShipment(orderNumber); }
+				catch { console.error('COD order fulfillment queue needs retry', { orderNumber }); }
+			}
+			const trackingToken = createOrderTrackingToken(orderNumber);
+			if (!trackingToken) return apiError(503, 'Secure order tracking is not configured.');
+			return json({ order_number: orderNumber, tracking_token: trackingToken, amount, currency: 'INR', payment_method: 'cod' });
+		}
+		if (!credentials) return apiError(503, 'Online payments are not configured yet.');
 		const order = await credentials.client.orders.create({
 			amount,
 			currency: 'INR',
@@ -157,7 +220,7 @@ export const action = withApi(async ({ request }) => {
 			},
 		});
 
-		if (orderDatabaseEnabled()) {
+		if (localMysqlTest || orderDatabaseEnabled()) {
 			try {
 				await savePendingPrepaidOrder({ razorpayOrderId: order.id, totalPaise: amount, items: orderItems });
 			} catch {

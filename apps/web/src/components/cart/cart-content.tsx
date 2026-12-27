@@ -25,6 +25,15 @@ export function CartContent() {
 		event.preventDefault();
 		void checkout.start();
 	};
+	const handleCodCheckout = (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		const form = new FormData(event.currentTarget);
+		void checkout.startCod({
+			name: String(form.get('name') ?? ''), email: String(form.get('email') ?? ''), phone: String(form.get('phone') ?? ''),
+			line1: String(form.get('line1') ?? ''), line2: String(form.get('line2') ?? ''),
+			city: String(form.get('city') ?? ''), state: String(form.get('state') ?? ''), pincode: String(form.get('pincode') ?? ''),
+		});
+	};
 
 	return (
 		<section className="cart-content section-pad">
@@ -73,6 +82,25 @@ export function CartContent() {
 								<ArrowUpRight size={17}/>
 							</button>
 						</form>
+						<details className="cod-checkout">
+							<summary>Cash on delivery</summary>
+							<p>Enter your delivery details. Pay the courier when your order arrives.</p>
+							<form onSubmit={handleCodCheckout}>
+								<label>Full name<input name="name" autoComplete="name" maxLength={150} required disabled={checkout.isBusy}/></label>
+								<label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required disabled={checkout.isBusy}/></label>
+								<label>Indian mobile number<input name="phone" type="tel" autoComplete="tel-national" inputMode="tel" maxLength={16} pattern="(?:\\+?91[ -]?)?[6-9][0-9]{9}" required disabled={checkout.isBusy}/></label>
+								<label>Address line 1<input name="line1" autoComplete="address-line1" maxLength={255} required disabled={checkout.isBusy}/></label>
+								<label>Address line 2 <span>(optional)</span><input name="line2" autoComplete="address-line2" maxLength={255} disabled={checkout.isBusy}/></label>
+								<div className="cod-address-row">
+									<label>City or district<input name="city" autoComplete="address-level2" maxLength={100} required disabled={checkout.isBusy}/></label>
+									<label>State<input name="state" autoComplete="address-level1" maxLength={100} required disabled={checkout.isBusy}/></label>
+								</div>
+								<label>PIN code<input name="pincode" autoComplete="postal-code" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} required disabled={checkout.isBusy}/></label>
+								<button className="btn" type="submit" disabled={checkout.isBusy}>
+									{checkout.status === 'checking' ? 'Placing COD order…' : 'Place COD order'} <ArrowUpRight size={17}/>
+								</button>
+							</form>
+						</details>
 						{checkout.error && <p className="checkout-error" role="alert">{checkout.error}</p>}
 						<p className="purchase-note"><ShieldCheck size={17}/> Payment is verified securely by Razorpay.</p>
 						<Link className="underlined-link" to="/shop">Continue shopping</Link>

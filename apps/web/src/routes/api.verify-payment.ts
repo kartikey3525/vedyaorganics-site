@@ -1,9 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import Razorpay from 'razorpay';
 import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
-import { orderDatabaseEnabled } from '@/lib/database.server';
+import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
+import { isLocalDevelopmentUrl } from '@/data/site-pricing';
 import { recordCapturedPayment } from '@/lib/order-repository.server';
 import { getOrderDelivery } from '@/lib/order-delivery';
+import { enqueueAndProcessShipment, shiprocketConfigured } from '@/lib/shiprocket.server';
+import { createOrderTrackingToken, getOrderNumberForRazorpayOrder } from '@/lib/order-tracking.server';
 
 type VerifyPaymentInput = {
 	razorpay_order_id?: unknown;
@@ -66,17 +69,27 @@ export const action = withApi(async ({ request }) => {
 		}
 
 		let orderRecordPending = false;
-		if (orderDatabaseEnabled()) {
+		let orderNumber: string | null = null;
+		const localRequest = isLocalDevelopmentUrl(request.url);
+		if (orderDatabaseEnabled() || (localRequest && localMysqlTestRequested())) {
 			try {
+				if (localRequest && !localMysqlTestConfigured()) throw new Error('Local MySQL test is not configured');
 				await recordCapturedPayment({ razorpayOrderId: order.id, razorpayPaymentId: payment.id,
 					totalPaise: Number(payment.amount), delivery: getOrderDelivery(order) });
+				orderNumber = await getOrderNumberForRazorpayOrder(order.id);
+				if (shiprocketConfigured()) {
+					try { await enqueueAndProcessShipment(order.id); }
+					catch { console.error('Paid order needs Shiprocket fulfillment retry', { orderId: order.id }); }
+				}
 			} catch {
 				// Payment has already succeeded. Do not tell the customer to pay again.
 				orderRecordPending = true;
 				console.error('Captured payment needs order database reconciliation', { orderId: order.id, paymentId: payment.id });
 			}
-		}
+		} else orderRecordPending = true;
+		const trackingToken = !orderRecordPending && orderNumber ? createOrderTrackingToken(orderNumber) : null;
 		return json({ verified: true, order_id: order.id, payment_id: payment.id, amount: payment.amount, currency: payment.currency,
+			...(orderNumber && trackingToken && { order_number: orderNumber, tracking_token: trackingToken }),
 			...(orderRecordPending && { order_record_pending: true }) });
 	} catch (error) {
 		if (statusCodeOf(error) === 401) return apiError(401, 'Razorpay rejected the server credentials. Check the configured API keys.');

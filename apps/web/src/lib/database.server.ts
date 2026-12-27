@@ -2,11 +2,18 @@ import mysql, { type Pool } from 'mysql2/promise';
 
 let pool: Pool | undefined;
 
-// This release only checks the connection. Enable in a later tested release.
-const orderSavingReleased = false;
+// Local checkout can opt into the configured MySQL order database for testing.
+export function localMysqlTestRequested(): boolean {
+	return process.env.ORDER_DATABASE_LOCAL_MYSQL_TEST === 'true';
+}
+
+export function localMysqlTestConfigured(): boolean {
+	return localMysqlTestRequested()
+		&& Boolean(process.env.DB_HOST && process.env.DB_USER && process.env.DB_PASSWORD && process.env.DB_NAME);
+}
 
 export function orderDatabaseEnabled(): boolean {
-	return orderSavingReleased && process.env.ORDER_DATABASE_ENABLED === 'true';
+	return process.env.ORDER_DATABASE_ENABLED === 'true';
 }
 
 export function getOrderDatabase(): Pool {
