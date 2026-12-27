@@ -5,7 +5,7 @@ import { seo } from '@/lib/seo';
 import { BRAND_IMAGE } from '@/constants/brand';
 
 type TrackingOrder = {
-	orderNumber: string; orderStatus: string; paymentMethod: string; paymentStatus: string;
+	orderNumber: string; orderStatus: string; paymentMethod: string; paymentStatus: string; prepaidAmountPaise: number; codDuePaise: number;
 	createdAt: string; shipmentStatus: string | null; awb: string | null; courier: string | null;
 	trackingUrl: string | null; items: Array<{ name: string; quantity: number }>;
 };
@@ -69,7 +69,8 @@ export default function TrackOrderPage() {
 		{order && <section className="track-order-card" aria-live="polite">
 			<h2>Order {order.orderNumber}</h2>
 			<p>Placed {new Date(order.createdAt).toLocaleDateString()}</p>
-			<p><strong>Payment:</strong> {order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Online'} — {order.paymentStatus.replaceAll('_', ' ')}</p>
+			<p><strong>Payment:</strong> {order.paymentMethod === 'cod_advance' ? 'COD with ₹100 advance' : order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Online'} — {order.paymentStatus.replaceAll('_', ' ')}</p>
+			{order.paymentMethod === 'cod_advance' && <p>₹{(order.prepaidAmountPaise / 100).toFixed(2)} paid online; ₹{(order.codDuePaise / 100).toFixed(2)} due to the courier.</p>}
 			{terminal ? <p className="track-terminal">{order.orderStatus}</p> : <ol className="tracking-stages">
 				{stages.map((stage, index) => <li key={stage} className={index <= stageIndex ? 'is-complete' : ''}>
 					<span aria-hidden="true">{index <= stageIndex ? '✓' : index + 1}</span>{stage}

@@ -219,32 +219,77 @@ export async function savePendingPrepaidOrder(input: {
 	}
 }
 
-export async function saveCodOrder(input: { totalPaise: number; items: OrderItemSnapshot[]; delivery: OrderDelivery }): Promise<string> {
+export async function saveCodAdvanceIntent(input: {
+	razorpayOrderId: string; totalPaise: number; depositPaise: number;
+	items: OrderItemSnapshot[]; delivery: OrderDelivery;
+}): Promise<void> {
 	const id = randomUUID();
 	const orderNumber = `VEDYA-${id.replaceAll('-', '').toUpperCase()}`;
-	const d = input.delivery;
+	await getOrderDatabase().execute(`DELETE FROM cod_advance_intents WHERE expires_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 30 DAY)`);
+	await getOrderDatabase().execute(`INSERT INTO cod_advance_intents
+		(id, order_number, razorpay_order_id, total_paise, deposit_paise, delivery_json, items_json, status, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR))`,
+	[id, orderNumber, input.razorpayOrderId, input.totalPaise, input.depositPaise,
+		JSON.stringify(input.delivery), JSON.stringify(input.items)]);
+}
+
+/** Materialize the actual COD order only after Razorpay has captured the advance. Safe for callback/webhook retries. */
+export async function completeCodAdvancePayment(input: {
+	razorpayOrderId: string; razorpayPaymentId: string; depositPaise: number;
+}): Promise<string | null> {
 	const connection = await getOrderDatabase().getConnection();
 	try {
 		await connection.beginTransaction();
+		const [rows] = await connection.execute<RowDataPacket[]>(
+			'SELECT * FROM cod_advance_intents WHERE razorpay_order_id = ? FOR UPDATE', [input.razorpayOrderId]);
+		const intent = rows[0];
+		if (!intent) { await connection.commit(); return null; }
+		if (Number(intent.deposit_paise) !== input.depositPaise) throw new Error('COD advance amount did not match intent');
+		if (intent.status === 'completed') {
+			const [orders] = await connection.execute<RowDataPacket[]>(
+				'SELECT razorpay_payment_id FROM orders WHERE order_number = ? LIMIT 1', [intent.order_number]);
+			if (!orders[0] || String(orders[0].razorpay_payment_id) !== input.razorpayPaymentId) {
+				throw new Error('COD advance already finalized with a different payment');
+			}
+			await connection.commit();
+			return String(intent.order_number);
+		}
+		if (intent.status !== 'pending') throw new Error('COD advance intent is no longer active');
+		const delivery = (typeof intent.delivery_json === 'string' ? JSON.parse(intent.delivery_json) : intent.delivery_json) as OrderDelivery;
+		const items = (typeof intent.items_json === 'string' ? JSON.parse(intent.items_json) : intent.items_json) as OrderItemSnapshot[];
+		const totalPaise = Number(intent.total_paise);
+		const duePaise = totalPaise - input.depositPaise;
+		if (!Number.isSafeInteger(totalPaise) || duePaise < 0 || !Array.isArray(items) || items.length < 1) {
+			throw new Error('COD advance intent data is invalid');
+		}
 		await connection.execute(`INSERT INTO orders (id, order_number, customer_name, customer_email, customer_phone,
-			address_line_1, address_line_2, city, state, pincode, country, payment_method, payment_status, order_status, total_paise)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cod', 'pending', 'confirmed', ?)`,
-		[id, orderNumber, d.name, d.email, d.phone, d.line1, d.line2, d.city, d.state, d.pincode, d.country, input.totalPaise]);
-		for (const item of input.items) {
+			address_line_1, address_line_2, city, state, pincode, country, payment_method, payment_status, order_status,
+			total_paise, prepaid_amount_paise, cod_due_paise, razorpay_order_id, razorpay_payment_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cod_advance', 'partially_paid', 'confirmed', ?, ?, ?, ?, ?)`,
+		[String(intent.id), String(intent.order_number), delivery.name, delivery.email, delivery.phone, delivery.line1,
+			delivery.line2, delivery.city, delivery.state, delivery.pincode, delivery.country, totalPaise,
+			input.depositPaise, duePaise, input.razorpayOrderId, input.razorpayPaymentId]);
+		for (const item of items) {
 			await connection.execute(`INSERT INTO order_items (order_id, product_id, variant_id, product_name, sku, quantity, unit_price_paise, line_total_paise)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			[id, item.productId, item.variantId, item.name, item.sku, item.quantity, item.unitPricePaise, item.unitPricePaise * item.quantity]);
+			[String(intent.id), item.productId, item.variantId, item.name, item.sku, item.quantity, item.unitPricePaise, item.unitPricePaise * item.quantity]);
 		}
-		await connection.execute("INSERT INTO order_status_history (order_id, status) VALUES (?, 'COD confirmed')", [id]);
-		await connection.execute("INSERT INTO fulfillment_jobs (order_id, state) VALUES (?, 'pending')", [id]);
+		await connection.execute("INSERT INTO order_status_history (order_id, status) VALUES (?, 'COD advance paid; balance due on delivery')", [String(intent.id)]);
+		await connection.execute("UPDATE cod_advance_intents SET status = 'completed', delivery_json = NULL, items_json = NULL WHERE id = ?", [String(intent.id)]);
 		await connection.commit();
-		return orderNumber;
+		return String(intent.order_number);
 	} catch (error) {
 		await connection.rollback();
 		throw error;
-	} finally {
-		connection.release();
-	}
+	} finally { connection.release(); }
+}
+
+export async function markCodAdvancePaymentFailed(input: { razorpayOrderId: string; depositPaise: number }): Promise<boolean> {
+	// A failed attempt does not fail the Razorpay order; another attempt may still capture.
+	const [rows] = await getOrderDatabase().execute<RowDataPacket[]>(
+		'SELECT id FROM cod_advance_intents WHERE razorpay_order_id = ? AND deposit_paise = ? LIMIT 1',
+		[input.razorpayOrderId, input.depositPaise]);
+	return Boolean(rows[0]);
 }
 
 export async function recordCapturedPayment(input: {

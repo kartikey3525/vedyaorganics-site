@@ -1,5 +1,5 @@
-export type PaymentMethod = 'prepaid' | 'cod';
-export type PaymentStatus = 'pending' | 'failed' | 'paid' | 'partially_refunded' | 'refunded';
+export type PaymentMethod = 'prepaid' | 'cod' | 'cod_advance';
+export type PaymentStatus = 'pending' | 'failed' | 'paid' | 'partially_paid' | 'partially_refunded' | 'refunded';
 export type ShipmentStatus = 'pending' | 'created' | 'awb_assigned' | 'picked_up' | 'in_transit' | 'delivered' | 'cancelled' | 'returned';
 
 export type OrderLifecycle = {
@@ -33,10 +33,10 @@ const shipmentProgress: Record<ShipmentStatus, number> = {
 export function applyOrderEvent(order: OrderLifecycle, event: OrderEvent): OrderLifecycle {
 	switch (event.type) {
 		case 'payment_succeeded':
-			return order.method === 'prepaid' && (order.payment === 'pending' || order.payment === 'failed')
-				? { ...order, payment: 'paid' } : order;
+			return (order.method === 'prepaid' || order.method === 'cod_advance') && (order.payment === 'pending' || order.payment === 'failed')
+				? { ...order, payment: order.method === 'cod_advance' ? 'partially_paid' : 'paid' } : order;
 		case 'payment_failed':
-			return order.method === 'prepaid' && order.payment === 'pending' ? { ...order, payment: 'failed' } : order;
+			return (order.method === 'prepaid' || order.method === 'cod_advance') && order.payment === 'pending' ? { ...order, payment: 'failed' } : order;
 		case 'refund_total_updated':
 			if (order.payment !== 'paid' && order.payment !== 'partially_refunded') return order;
 			if (!Number.isSafeInteger(event.refundedPaise) || event.refundedPaise <= order.refundedPaise
@@ -61,7 +61,7 @@ export function applyOrderEvent(order: OrderLifecycle, event: OrderEvent): Order
 // Eligibility only. Creating a shipment also requires a durable order record.
 export function isReadyForFulfillment(order: OrderLifecycle): boolean {
 	return order.shipment === 'pending' && (order.method === 'prepaid'
-		? order.payment === 'paid' : order.codConfirmed);
+		? order.payment === 'paid' : order.method === 'cod' && order.codConfirmed);
 }
 
 export function getWebsiteOrderStatus(order: OrderLifecycle): string {

@@ -84,7 +84,7 @@ export function CartContent() {
 						</form>
 						<details className="cod-checkout">
 							<summary>Cash on delivery</summary>
-							<p>Enter your delivery details. Pay the courier when your order arrives.</p>
+							<p>Pay ₹100 securely now to confirm your COD order. The remaining balance is due to the courier on delivery.</p>
 							<form onSubmit={handleCodCheckout}>
 								<label>Full name<input name="name" autoComplete="name" maxLength={150} required disabled={checkout.isBusy}/></label>
 								<label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required disabled={checkout.isBusy}/></label>
@@ -97,7 +97,7 @@ export function CartContent() {
 								</div>
 								<label>PIN code<input name="pincode" autoComplete="postal-code" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} required disabled={checkout.isBusy}/></label>
 								<button className="btn" type="submit" disabled={checkout.isBusy}>
-									{checkout.status === 'checking' ? 'Placing COD order…' : 'Place COD order'} <ArrowUpRight size={17}/>
+									{checkout.status === 'checking' ? 'Preparing ₹100 advance…' : checkout.status === 'opening' ? 'Opening secure payment…' : checkout.status === 'verifying' ? 'Verifying advance…' : 'Pay ₹100 & place COD order'} <ArrowUpRight size={17}/>
 								</button>
 							</form>
 						</details>

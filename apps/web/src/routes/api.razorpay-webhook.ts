@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import Razorpay from 'razorpay';
 import { apiError, json, withApi } from '@/lib/api.server';
 import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
-import { recordCapturedPayment, recordFailedPayment, recordRefundTotal } from '@/lib/order-repository.server';
+import { completeCodAdvancePayment, markCodAdvancePaymentFailed, recordCapturedPayment, recordFailedPayment, recordRefundTotal } from '@/lib/order-repository.server';
 import { getOrderDelivery } from '@/lib/order-delivery';
 import { isLocalDevelopmentUrl } from '@/data/site-pricing';
 import { enqueueAndProcessShipment, shiprocketConfigured } from '@/lib/shiprocket.server';
@@ -113,13 +113,18 @@ export const action = withApi(async ({ request }) => {
 	}
 
 	if (eventName === 'payment.failed') {
-		await recordFailedPayment({ razorpayOrderId: orderId, razorpayPaymentId: paymentId, totalPaise: amountPaise });
+		const codIntentFailed = await markCodAdvancePaymentFailed({ razorpayOrderId: orderId, depositPaise: amountPaise });
+		if (!codIntentFailed) await recordFailedPayment({ razorpayOrderId: orderId, razorpayPaymentId: paymentId, totalPaise: amountPaise });
 	} else {
 		if (payment?.status !== 'captured') return apiError(400, 'Payment is not captured');
 		const order = event.payload?.order?.entity;
-		await recordCapturedPayment({ razorpayOrderId: orderId, razorpayPaymentId: paymentId,
-			totalPaise: amountPaise, delivery: getOrderDelivery(order) });
-		if (shiprocketConfigured()) await enqueueAndProcessShipment(orderId);
+		const codOrderNumber = await completeCodAdvancePayment({ razorpayOrderId: orderId,
+			razorpayPaymentId: paymentId, depositPaise: amountPaise });
+		if (!codOrderNumber) {
+			await recordCapturedPayment({ razorpayOrderId: orderId, razorpayPaymentId: paymentId,
+				totalPaise: amountPaise, delivery: getOrderDelivery(order) });
+			if (shiprocketConfigured()) await enqueueAndProcessShipment(orderId);
+		}
 	}
 	return json({ received: true });
 });

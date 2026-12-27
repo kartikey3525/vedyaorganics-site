@@ -13,7 +13,7 @@ if (!DB_HOST || !DB_USER || !DB_PASSWORD || !DB_NAME || !Number.isInteger(port) 
 		connection = await mysql.createConnection({ host: DB_HOST, port, user: DB_USER, password: DB_PASSWORD,
 			database: DB_NAME, connectTimeout: 10000 });
 		stage = 'orders';
-		await connection.query('SELECT id, razorpay_order_id, payment_status FROM orders LIMIT 0');
+		await connection.query('SELECT id, razorpay_order_id, payment_status, prepaid_amount_paise, cod_due_paise FROM orders LIMIT 0');
 		stage = 'order_items';
 		await connection.query('SELECT id, order_id, unit_price_paise FROM order_items LIMIT 0');
 		stage = 'shipments';
@@ -22,7 +22,9 @@ if (!DB_HOST || !DB_USER || !DB_PASSWORD || !DB_NAME || !Number.isInteger(port) 
 		await connection.query('SELECT id, order_id, state, attempt_count, next_attempt_at, lease_expires_at FROM fulfillment_jobs LIMIT 0');
 		stage = 'order_status_history';
 		await connection.query('SELECT id, order_id, status FROM order_status_history LIMIT 0');
-		console.log('VEDYA order database connected. All five tables are available.');
+		stage = 'cod_advance_intents';
+		await connection.query('SELECT id, razorpay_order_id, total_paise, deposit_paise, status FROM cod_advance_intents LIMIT 0');
+		console.log('VEDYA order database connected. All six required tables and COD advance columns are available.');
 	} catch (error) {
 		const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(error.code) ? error.code : 'UNKNOWN';
 		console.error(`Database check failed. Stage: ${stage}. Code: ${code}.`);

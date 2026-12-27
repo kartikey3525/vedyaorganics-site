@@ -6,10 +6,8 @@ import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
 import { clientIdentifier, createRateLimiter } from '@/lib/rate-limit.server';
 import { getVedyaGheePriceInPaise, isLocalDevelopmentUrl, isLocalTestJar } from '@/data/site-pricing';
 import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
-import { saveCodOrder, savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
-import { enqueueAndProcessShipment, shiprocketConfigured } from '@/lib/shiprocket.server';
+import { saveCodAdvanceIntent, savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
 import type { OrderDelivery } from '@/lib/order-delivery';
-import { createOrderTrackingToken } from '@/lib/order-tracking.server';
 
 type CreateOrderInput = {
 	items?: unknown;
@@ -98,8 +96,8 @@ export const action = withApi(async ({ request }) => {
 	const input = await readJsonBody<CreateOrderInput>(request);
 	const paymentMethod = input.payment_method === undefined ? 'prepaid' : input.payment_method;
 	if (paymentMethod !== 'prepaid' && paymentMethod !== 'cod') return apiError(400, 'Choose a valid payment method.');
-	const credentials = paymentMethod === 'prepaid' ? razorpayCredentials() : null;
-	if (paymentMethod === 'prepaid' && !credentials) return apiError(503, 'Online payments are not configured yet.');
+	const credentials = razorpayCredentials();
+	if (!credentials) return apiError(503, 'Online payments are not configured yet.');
 	const delivery = paymentMethod === 'cod' ? deliveryFromInput(input.delivery) : null;
 	if (paymentMethod === 'cod' && !delivery) return apiError(400, 'Enter complete and valid delivery details for cash on delivery.');
 	if (paymentMethod === 'cod' && !localMysqlTest && !orderDatabaseEnabled()) {
@@ -198,16 +196,23 @@ export const action = withApi(async ({ request }) => {
 		}
 
 		if (paymentMethod === 'cod' && delivery) {
-			const orderNumber = await saveCodOrder({ totalPaise: amount, items: orderItems, delivery });
-			if (shiprocketConfigured()) {
-				try { await enqueueAndProcessShipment(orderNumber); }
-				catch { console.error('COD order fulfillment queue needs retry', { orderNumber }); }
+			const depositPaise = 10000;
+			if (amount <= depositPaise) return apiError(422, 'COD orders must be more than ₹100 because ₹100 is collected upfront.');
+			const order = await credentials.client.orders.create({
+				amount: depositPaise,
+				currency: 'INR',
+				receipt: `vedya_cod_${randomUUID().replaceAll('-', '').slice(0, 20)}`,
+				notes: { store: 'Vedya Organics', checkout_flow: 'cod_advance', order_total_paise: String(amount), cod_due_paise: String(amount - depositPaise) },
+			});
+			try {
+				await saveCodAdvanceIntent({ razorpayOrderId: order.id, totalPaise: amount, depositPaise, items: orderItems, delivery });
+			} catch {
+				console.error('COD advance intent could not be saved', { razorpayOrderId: order.id });
+				return apiError(503, 'We could not prepare this COD order. Please try again later.');
 			}
-			const trackingToken = createOrderTrackingToken(orderNumber);
-			if (!trackingToken) return apiError(503, 'Secure order tracking is not configured.');
-			return json({ order_number: orderNumber, tracking_token: trackingToken, amount, currency: 'INR', payment_method: 'cod' });
+			return json({ order_id: order.id, amount: Number(order.amount), currency: order.currency,
+				key_id: credentials.keyId, name: 'Vedya Organics', description: '₹100 advance for cash on delivery' });
 		}
-		if (!credentials) return apiError(503, 'Online payments are not configured yet.');
 		const order = await credentials.client.orders.create({
 			amount,
 			currency: 'INR',

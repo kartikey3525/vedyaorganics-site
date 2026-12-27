@@ -3,7 +3,7 @@ import Razorpay from 'razorpay';
 import { apiError, json, readJsonBody, withApi } from '@/lib/api.server';
 import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
 import { isLocalDevelopmentUrl } from '@/data/site-pricing';
-import { recordCapturedPayment } from '@/lib/order-repository.server';
+import { completeCodAdvancePayment, recordCapturedPayment } from '@/lib/order-repository.server';
 import { getOrderDelivery } from '@/lib/order-delivery';
 import { enqueueAndProcessShipment, shiprocketConfigured } from '@/lib/shiprocket.server';
 import { createOrderTrackingToken, getOrderNumberForRazorpayOrder } from '@/lib/order-tracking.server';
@@ -74,12 +74,16 @@ export const action = withApi(async ({ request }) => {
 		if (orderDatabaseEnabled() || (localRequest && localMysqlTestRequested())) {
 			try {
 				if (localRequest && !localMysqlTestConfigured()) throw new Error('Local MySQL test is not configured');
-				await recordCapturedPayment({ razorpayOrderId: order.id, razorpayPaymentId: payment.id,
-					totalPaise: Number(payment.amount), delivery: getOrderDelivery(order) });
-				orderNumber = await getOrderNumberForRazorpayOrder(order.id);
-				if (shiprocketConfigured()) {
-					try { await enqueueAndProcessShipment(order.id); }
-					catch { console.error('Paid order needs Shiprocket fulfillment retry', { orderId: order.id }); }
+				orderNumber = await completeCodAdvancePayment({ razorpayOrderId: order.id,
+					razorpayPaymentId: payment.id, depositPaise: Number(payment.amount) });
+				if (!orderNumber) {
+					await recordCapturedPayment({ razorpayOrderId: order.id, razorpayPaymentId: payment.id,
+						totalPaise: Number(payment.amount), delivery: getOrderDelivery(order) });
+					orderNumber = await getOrderNumberForRazorpayOrder(order.id);
+					if (shiprocketConfigured()) {
+						try { await enqueueAndProcessShipment(order.id); }
+						catch { console.error('Paid order needs Shiprocket fulfillment retry', { orderId: order.id }); }
+					}
 				}
 			} catch {
 				// Payment has already succeeded. Do not tell the customer to pay again.

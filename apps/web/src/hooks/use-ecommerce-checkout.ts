@@ -175,12 +175,44 @@ export function useEcommerceCheckout() {
 				}),
 			});
 			if (!response.ok) throw new Error(await responseError(response));
-			const order = await response.json() as { order_number?: string; tracking_token?: string };
-			if (!order.order_number || !order.tracking_token) throw new Error('We could not confirm the COD order. Please contact Vedya before retrying.');
-			clear();
-			window.location.assign(`/checkout/success?payment=cod&order=${encodeURIComponent(order.order_number)}&token=${encodeURIComponent(order.tracking_token)}`);
+			const order = await response.json() as CreateOrderResponse;
+			if (order.amount !== 10000 || order.currency !== 'INR') throw new Error('The COD advance amount could not be confirmed. Please contact Vedya before retrying.');
+			setStatus('opening');
+			await loadRazorpayCheckout();
+			if (!window.Razorpay) throw new Error('Razorpay checkout is unavailable. Please try again.');
+			const checkout = new window.Razorpay({
+				key: order.key_id, amount: order.amount, currency: order.currency, name: order.name,
+				description: order.description, order_id: order.order_id, theme: { color: '#28543a' },
+				config: { display: { language: 'en' } },
+				modal: { ondismiss: () => { setStatus('idle'); setError('Payment was cancelled. Your bag is still saved.'); } },
+				handler: async payment => {
+					setStatus('verifying');
+					setError(null);
+					try {
+						const verification = await fetch('/api/verify-payment', {
+							method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payment),
+						});
+						if (!verification.ok) throw new Error(await responseError(verification));
+						const result = await verification.json() as {
+							order_record_pending?: boolean; order_number?: string; tracking_token?: string;
+						};
+						clear();
+						const tracking = result.order_number && result.tracking_token
+							? `&order=${encodeURIComponent(result.order_number)}&token=${encodeURIComponent(result.tracking_token)}` : '';
+						window.location.assign(`/checkout/success?payment=cod${result.order_record_pending ? '&record=pending' : ''}${tracking}`);
+					} catch (verificationError) {
+						setError(verificationError instanceof Error ? verificationError.message : 'We could not verify the advance. Please contact Vedya before retrying.');
+						setStatus('idle');
+					}
+				},
+			});
+			checkout.on('payment.failed', result => {
+				setError(result.error?.description || 'The ₹100 advance payment did not go through. Your bag is still saved.');
+				setStatus('idle');
+			});
+			checkout.open();
 		} catch (checkoutError) {
-			setError(checkoutError instanceof Error ? checkoutError.message : 'We could not place the COD order. Please try again.');
+			setError(checkoutError instanceof Error ? checkoutError.message : 'We could not start the COD advance payment. Please try again.');
 			setStatus('idle');
 		}
 	}, [lines, clear, status]);
