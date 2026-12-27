@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { type CartLine, useCart } from '@/hooks/use-ecommerce-cart';
 import { useStateResetOnBack } from '@/hooks/use-state-reset-on-back';
+import { COD_CHARGE_PAISE } from '@/lib/cod-pricing';
 
 export type CheckoutStatus = 'idle' | 'checking' | 'opening' | 'verifying';
 
@@ -176,7 +177,7 @@ export function useEcommerceCheckout() {
 			});
 			if (!response.ok) throw new Error(await responseError(response));
 			const order = await response.json() as CreateOrderResponse;
-			if (order.amount !== 10000 || order.currency !== 'INR') throw new Error('The COD advance amount could not be confirmed. Please contact Vedya before retrying.');
+			if (order.amount !== COD_CHARGE_PAISE || order.currency !== 'INR') throw new Error('The COD advance amount could not be confirmed. Please contact Vedya before retrying.');
 			setStatus('opening');
 			await loadRazorpayCheckout();
 			if (!window.Razorpay) throw new Error('Razorpay checkout is unavailable. Please try again.');
@@ -207,7 +208,7 @@ export function useEcommerceCheckout() {
 				},
 			});
 			checkout.on('payment.failed', result => {
-				setError(result.error?.description || 'The ₹100 advance payment did not go through. Your bag is still saved.');
+				setError(result.error?.description || `The ₹${COD_CHARGE_PAISE / 100} advance payment did not go through. Your bag is still saved.`);
 				setStatus('idle');
 			});
 			checkout.open();

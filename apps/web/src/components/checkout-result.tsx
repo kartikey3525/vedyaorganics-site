@@ -15,7 +15,7 @@ export function CheckoutResult({ success, recordPending = false, cashOnDelivery 
 	const message = recordPending
 		? 'Your payment was received, but the order record needs confirmation. Please contact Vedya before making another payment.'
 		: cashOnDelivery
-			? 'Thank you. Your ₹100 advance was paid, and your COD order is confirmed. The remaining balance is due on delivery.'
+			? 'Thank you. Your advance was paid, and your COD order is confirmed. The remaining balance is due on delivery.'
 			: success
 				? 'Thank you for your purchase. Your order is confirmed, and your receipt will be sent to the email provided at checkout.'
 				: 'Checkout was cancelled. Nothing was charged, and your bag is still intact.';

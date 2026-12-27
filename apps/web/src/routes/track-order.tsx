@@ -80,7 +80,7 @@ export default function TrackOrderPage() {
 		{order && <section className="track-order-card" aria-live="polite">
 			<h2>Order {order.orderNumber}</h2>
 			<p>Placed {new Date(order.createdAt).toLocaleDateString()}</p>
-			<p><strong>Payment:</strong> {order.paymentMethod === 'cod_advance' ? 'COD with ₹100 advance' : order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Online'} — {order.paymentStatus.replaceAll('_', ' ')}</p>
+			<p><strong>Payment:</strong> {order.paymentMethod === 'cod_advance' ? `COD with ₹${order.prepaidAmountPaise / 100} advance` : order.paymentMethod === 'cod' ? 'Cash on delivery' : 'Online'} — {order.paymentStatus.replaceAll('_', ' ')}</p>
 			{order.paymentMethod === 'cod_advance' && <p>₹{(order.prepaidAmountPaise / 100).toFixed(2)} paid online. ₹{(order.codDuePaise / 100).toFixed(2)} due to the courier.</p>}
 			{terminal ? <p className="track-terminal">{order.orderStatus}</p> : <ol className="tracking-stages">
 				{stages.map((stage, index) => <li key={stage} className={index <= stageIndex ? 'is-complete' : ''}>

@@ -4,7 +4,7 @@ This guide configures the existing Hostinger production site. It does not requir
 
 ## Database
 
-The existing Hostinger database must contain `orders`, `order_items`, `order_status_history`, `shipments`, and `fulfillment_jobs`. The existing database has the first four tables, and `002_shiprocket_fulfillment_queue.sql` was imported successfully to add the fulfillment queue and one-shipment-per-order constraint. Do not import it again. Before deploying the ₹100 COD advance flow, import `003_cod_advance.sql` once; it adds the COD advance payment status/amount fields and a temporary intent table. Do not deploy the new flow before this migration is applied.
+The existing Hostinger database must contain `orders`, `order_items`, `order_status_history`, `shipments`, and `fulfillment_jobs`. The existing database has the first four tables, and `002_shiprocket_fulfillment_queue.sql` was imported successfully to add the fulfillment queue and one-shipment-per-order constraint. Do not import it again. Before deploying the ₹10 COD advance flow, import `003_cod_advance.sql` once; it adds the COD advance payment status/amount fields and a temporary intent table. Do not deploy the new flow before this migration is applied.
 
 In Hostinger, confirm the backend variables match the database connection card: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME`. For this same-host deployment the configured host is `127.0.0.1`, port `3306`. Keep all values server-side. Run `npm.cmd run db:check --workspace apps/web` from a machine that can reach the configured database, or use Hostinger runtime logs to verify the app's DB connection. The command does not write an order.
 
@@ -44,9 +44,9 @@ Do not enable the live database flag until the current Hostinger deployment incl
 
 ## Operation notes
 
-Prepaid orders are saved before payment starts, then marked paid only after Razorpay verification/webhook. COD checkout takes a fixed ₹100 Razorpay advance; the real `orders` and `order_items` rows are created only after capture is verified by the callback or Razorpay webhook. The order stores the full total, ₹100 prepaid and the remaining COD balance. Failed or abandoned advance payments do not create an order row.
+Prepaid orders are saved before payment starts, then marked paid only after Razorpay verification/webhook. COD checkout takes a fixed ₹10 Razorpay advance; the real `orders` and `order_items` rows are created only after capture is verified by the callback or Razorpay webhook. The order stores the full total, ₹10 prepaid and the remaining COD balance. Failed or abandoned advance payments do not create an order row.
 
-For new COD orders, the ₹100 upfront charge is additional to the product subtotal. An ₹810 product gives a ₹910 website total, ₹100 paid online and ₹810 due to the courier. Shiprocket receives COD with the ₹810 product subtotal and matching item prices. The upfront charge remains on the website order. Check the collection amount and invoice treatment in Shiprocket before dispatch. Older orders using the advance as a deduction require manual reconciliation.
+For new COD orders, the ₹10 upfront charge is additional to the product subtotal. An ₹810 product gives a ₹820 website total, ₹10 paid online and ₹810 due to the courier. Shiprocket receives COD with the ₹810 product subtotal and matching item prices. The upfront charge remains on the website order. Check the collection amount and invoice treatment in Shiprocket before dispatch. Older orders using the advance as a deduction require manual reconciliation.
 
 Shiprocket fulfillment retries temporary failures with backoff. Review `fulfillment_jobs` and Hostinger runtime logs if a shipment does not advance. A unique DB key and Shiprocket reference lookup protect against duplicate shipments.
 

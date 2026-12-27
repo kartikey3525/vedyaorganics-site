@@ -4,6 +4,7 @@ import { ArrowUpRight, Minus, Plus, ShieldCheck, ShoppingBag, Trash2 } from 'luc
 import { useCart, cartLineKey } from '@/hooks/use-ecommerce-cart';
 import { useEcommerceCheckout } from '@/hooks/use-ecommerce-checkout';
 import { formatCurrency, trackEcommerceEvent, EcommerceTrackingEvent } from '@/api/ecommerce-api';
+import { COD_CHARGE_PAISE } from '@/lib/cod-pricing';
 
 export function CartContent() {
 	const cart = useCart();
@@ -84,10 +85,10 @@ export function CartContent() {
 						</form>
 						<details className="cod-checkout">
 							<summary>Cash on delivery</summary>
-							<p>Pay the ₹100 COD charge online now. Pay the full product amount to the courier on delivery.</p>
-							<div><span>COD charge paid now</span><strong>₹100</strong></div>
+							<p>Pay the ₹{COD_CHARGE_PAISE / 100} COD charge online now. Pay the full product amount to the courier on delivery.</p>
+							<div><span>COD charge paid now</span><strong>₹{COD_CHARGE_PAISE / 100}</strong></div>
 							<div><span>Due to courier</span><strong>{formatCurrency(cart.totalInCents, cart.currencyInfo)}</strong></div>
-							<div><span>COD order total</span><strong>{formatCurrency(cart.totalInCents + 10000, cart.currencyInfo)}</strong></div>
+							<div><span>COD order total</span><strong>{formatCurrency(cart.totalInCents + COD_CHARGE_PAISE, cart.currencyInfo)}</strong></div>
 							<form onSubmit={handleCodCheckout}>
 								<label>Full name<input name="name" autoComplete="name" maxLength={150} required disabled={checkout.isBusy}/></label>
 								<label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required disabled={checkout.isBusy}/></label>
@@ -100,7 +101,7 @@ export function CartContent() {
 								</div>
 								<label>PIN code<input name="pincode" autoComplete="postal-code" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} required disabled={checkout.isBusy}/></label>
 								<button className="btn" type="submit" disabled={checkout.isBusy}>
-									{checkout.status === 'checking' ? 'Preparing ₹100 advance…' : checkout.status === 'opening' ? 'Opening secure payment…' : checkout.status === 'verifying' ? 'Verifying advance…' : 'Pay ₹100 & place COD order'} <ArrowUpRight size={17}/>
+									{checkout.status === 'checking' ? `Preparing ₹${COD_CHARGE_PAISE / 100} advance…` : checkout.status === 'opening' ? 'Opening secure payment…' : checkout.status === 'verifying' ? 'Verifying advance…' : `Pay ₹${COD_CHARGE_PAISE / 100} & place COD order`} <ArrowUpRight size={17}/>
 								</button>
 							</form>
 						</details>

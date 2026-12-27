@@ -8,7 +8,7 @@ import { getVedyaGheePriceInPaise, isLocalDevelopmentUrl, isLocalTestJar } from 
 import { localMysqlTestConfigured, localMysqlTestRequested, orderDatabaseEnabled } from '@/lib/database.server';
 import { saveCodAdvanceIntent, savePendingPrepaidOrder, type OrderItemSnapshot } from '@/lib/order-repository.server';
 import type { OrderDelivery } from '@/lib/order-delivery';
-import { getCodAmounts } from '@/lib/cod-pricing';
+import { COD_CHARGE_PAISE, getCodAmounts } from '@/lib/cod-pricing';
 
 type CreateOrderInput = {
 	items?: unknown;
@@ -211,7 +211,7 @@ export const action = withApi(async ({ request }) => {
 				return apiError(503, 'We could not prepare this COD order. Please try again later.');
 			}
 			return json({ order_id: order.id, amount: Number(order.amount), currency: order.currency,
-				key_id: credentials.keyId, name: 'Vedya Organics', description: '₹100 advance for cash on delivery' });
+				key_id: credentials.keyId, name: 'Vedya Organics', description: `₹${COD_CHARGE_PAISE / 100} advance for cash on delivery` });
 		}
 		const order = await credentials.client.orders.create({
 			amount,

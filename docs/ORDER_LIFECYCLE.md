@@ -5,7 +5,7 @@
 ## Customer flow
 
 - Prepaid checkout stores the order and item snapshot before requesting payment. Razorpay verification and signed webhook events update the saved payment status.
-- COD checkout collects a fixed ₹100 charge in addition to the product subtotal with Razorpay. The server keeps a short-lived checkout intent, but does not create an `orders` row until payment capture is verified. It then writes one `cod_advance` order, marks ₹100 prepaid, and records the remaining balance due on delivery.
+- COD checkout collects a fixed ₹10 charge in addition to the product subtotal with Razorpay. The server keeps a short-lived checkout intent, but does not create an `orders` row until payment capture is verified. It then writes one `cod_advance` order, marks ₹10 prepaid, and records the remaining balance due on delivery.
 - Paid prepaid orders with complete delivery details enter the durable `fulfillment_jobs` queue.
 - Shiprocket order creation uses the stable website order number. A unique database shipment row and a Shiprocket reference lookup help prevent duplicate shipments if a request is retried.
 - Shiprocket callbacks update shipment status and tracking details. The customer can view item and order/shipping status through the private HMAC-protected `/track-order` link; delivery address and contact details are not returned by that tracking API.
@@ -35,4 +35,4 @@ npm.cmd run typecheck --workspace apps/web
 node --test apps/web/tests/*.test.mjs
 ```
 
-Before accepting live orders, verify deployment is **Completed** and **Current**, the app connects to the six required tables, provider endpoints and retry cron are configured, and a successful COD advance payment creates exactly one order with ₹100 prepaid and the correct balance due. Prepaid checkout should continue to create one durable order, one fulfillment job, and at most one shipment.
+Before accepting live orders, verify deployment is **Completed** and **Current**, the app connects to the six required tables, provider endpoints and retry cron are configured, and a successful COD advance payment creates exactly one order with ₹10 prepaid and the correct balance due. Prepaid checkout should continue to create one durable order, one fulfillment job, and at most one shipment.

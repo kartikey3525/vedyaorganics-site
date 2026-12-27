@@ -1,4 +1,4 @@
-export const COD_CHARGE_PAISE = 10000;
+export const COD_CHARGE_PAISE = 1000;
 
 export function getCodAmounts(productTotalPaise: number) {
 	const totalPaise = productTotalPaise + COD_CHARGE_PAISE;

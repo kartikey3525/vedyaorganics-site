@@ -30,7 +30,8 @@ export async function getFulfillmentOrder(orderId: string): Promise<ShiprocketOr
 			&& ['confirmed', 'Preparing shipment'].includes(String(first.order_status));
 		const advanceReady = first.payment_method === 'cod_advance' && first.payment_status === 'partially_paid'
 			&& ['confirmed', 'Preparing shipment'].includes(String(first.order_status))
-			&& Number(first.prepaid_amount_paise) === 10000
+			&& Number(first.prepaid_amount_paise) > 0
+			&& Number(first.total_paise) === Number(first.prepaid_amount_paise) + Number(first.cod_due_paise)
 			&& Number(first.cod_due_paise) === rows.reduce((sum, row) => sum + Number(row.quantity) * Number(row.unit_price_paise), 0);
 		if ((!prepaidReady && !codReady && !advanceReady) || !first.address_line_1
 			|| !first.customer_name || !first.customer_email || !first.customer_phone || !first.city || !first.state
