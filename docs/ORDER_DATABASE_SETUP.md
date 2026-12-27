@@ -15,7 +15,6 @@ Set these in the website's backend Environment variables page. Never put secret 
 | Key | Production value |
 | --- | --- |
 | `ORDER_DATABASE_ENABLED` | `true` after schema and DB login are confirmed |
-| `ORDER_DATABASE_CHECK_ON_START` | `false` after the DB health check |
 | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Values from the Hostinger database connection card |
 | `ORDER_TRACKING_SECRET` | New long random secret, generated and stored in Hostinger |
 | `RAZORPAY_WEBHOOK_SECRET` | Same secret configured on the Razorpay webhook, not the Razorpay API key secret |
@@ -38,10 +37,10 @@ Do not enable the live database flag until the current Hostinger deployment incl
 1. Deploy the current production ZIP from this repository to the existing Hostinger website, replacing the older deployed archive.
 2. Add or update the environment keys above in Hostinger. Enter secret values directly in Hostinger; this repository intentionally contains none.
 3. Restart/rebuild the app so the new environment values are loaded.
-4. Confirm Hostinger shows the new deployment as **Completed** and **Current**, and `/api/health` and the runtime logs show no database startup errors.
-5. Confirm the three provider endpoints are saved in Razorpay, Shiprocket, and Hostinger Cron Jobs. Webhook endpoints should return success only for correctly signed/token-authenticated requests.
-6. Set `ORDER_DATABASE_ENABLED=true` and restart once more. Checkout should be available only after this explicit production activation.
-7. Make an ordinary-price prepaid order when ready. Confirm one order and item rows exist, payment becomes captured, one fulfillment job is created, and a single shipment row receives Shiprocket IDs/AWB. Do not use discounted prices or test credentials on production.
+4. Confirm Hostinger shows the new deployment as **Completed** and **Current**. `/api/health` checks only whether the web app responds; it does not check MySQL.
+5. Confirm the Razorpay and Shiprocket webhook destinations and Hostinger Cron Job are configured as below.
+6. Set `ORDER_DATABASE_ENABLED=true` and restart once more. Checkout should be available only after this explicit production activation. If MySQL is rejected, set it back to `false` while resolving the DB host/user/password so customers cannot start checkout without order persistence.
+7. When you are ready to accept a real customer order, verify the order appears in `orders` and `order_items`, payment becomes captured, one fulfillment job is created, and at most one shipment row receives Shiprocket IDs/AWB. This step uses a real order/payment; it is not a separate test deployment.
 
 ## Operation notes
 
