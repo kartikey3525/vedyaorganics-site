@@ -1,29 +1,36 @@
-# Order lifecycle groundwork
+# Order lifecycle
 
-`apps/web/src/lib/order-lifecycle.ts` contains the shared business rules for prepaid and COD orders. It is a pure module and does not call Razorpay or Shiprocket, persist orders, or update the live website.
+`apps/web/src/lib/order-lifecycle.ts` contains shared business rules for prepaid and COD orders.
 
-## Behavior
+## Customer flow
 
-- Prepaid orders become eligible for fulfillment after payment succeeds.
-- COD orders become eligible after confirmation. Collection is tracked separately.
-- Shipment milestones advance from creation through delivery. Cancellation and return are terminal. A delivered shipment can subsequently be returned.
-- Refund updates use the cumulative refunded amount in paise. Repeated totals do not add to the amount again.
-- Website status is derived from the payment and shipment state.
+- Prepaid checkout stores the order and item snapshot before requesting payment. Razorpay verification and signed webhook events update the saved payment status.
+- COD checkout saves the customer-entered delivery address and confirms a COD order without online prepayment. Courier cash collection/remittance remains an operations reconciliation task.
+- Paid prepaid orders with complete delivery details, and confirmed COD orders, enter the durable `fulfillment_jobs` queue.
+- Shiprocket order creation uses the stable website order number. A unique database shipment row and a Shiprocket reference lookup help prevent duplicate shipments if a request is retried.
+- Shiprocket callbacks update shipment status and tracking details. The customer can view item and order/shipping status through the private HMAC-protected `/track-order` link; delivery address and contact details are not returned by that tracking API.
+- Temporary fulfillment failures retry with exponential backoff, up to ten attempts, through `POST /api/jobs/shiprocket-retry`.
 
-These are initial business rules. Confirm COD acceptance, cancellation and return policies with the operations team before using them for live orders.
+## Server configuration required
 
-The cart offers guests a COD form. The server validates the Indian contact and delivery fields, recalculates catalog prices and stock, stores the order and items in one transaction, and creates a fulfillment job in that same transaction. Shiprocket receives the order with `payment_method: COD`. Courier collection/remittance is not marked paid automatically from a delivery event.
+This code has been committed to `main`, but it becomes live only after Hostinger deploys the newest source archive and its production configuration is completed. The current Hostinger deployment is still the older manually uploaded ZIP. See `docs/ORDER_DATABASE_SETUP.md` for the production setup sequence.
 
-## Remaining integration work
+Set `ORDER_DATABASE_ENABLED=true` only after deployment and database/schema verification. `ORDER_TRACKING_SECRET` is also mandatory for checkout. With either absent, the payment/order API returns a configuration error instead of taking payment without secure order storage.
 
-The Razorpay payment webhook is available at `POST /api/hooks/payment-events`. Configure `RAZORPAY_WEBHOOK_SECRET` on the server with the webhook secret from Razorpay; it is separate from the API key secret. Subscribe to `payment.captured`, `order.paid`, `payment.failed`, and `refund.processed`. The handler checks Razorpay's `x-razorpay-signature` against the unmodified request body and acknowledges unsupported event types without changing orders.
+Configure `RAZORPAY_WEBHOOK_SECRET` to match the Razorpay webhook secret, separate from the Razorpay API key secret. Subscribe to `payment.captured`, `order.paid`, `payment.failed`, and `refund.processed`. The handler validates Razorpay's signature against the original request body.
 
-Checkout returns a private tracking link backed by an HMAC token. Set a long random `ORDER_TRACKING_SECRET` on the server. The customer can use the link at `/track-order`; the API exposes only order items and lifecycle/tracking fields, not the delivery address or contact details. Rotating this secret invalidates previously issued tracking links.
+Configure Shiprocket's API credentials and pickup location server-side. The Shiprocket webhook is `POST /api/hooks/parcel-events`; its token must match `SHIPROCKET_WEBHOOK_KEY`. Configure Hostinger Cron Jobs to POST to `/api/jobs/shiprocket-retry` every five minutes with `Authorization: Bearer <SHIPROCKET_RETRY_SECRET>`. Keep the bearer value out of the URL.
 
-The handler requires order saving to be enabled (`ORDER_DATABASE_ENABLED=true`) or the explicit local MySQL test mode. It updates existing order rows and returns a retryable server error if the database is unavailable. Refund amounts are reconciled from Razorpay's payment record as a cumulative refunded total.
+`SHIPROCKET_PACKAGE_LENGTH_CM`, `SHIPROCKET_PACKAGE_BREADTH_CM`, `SHIPROCKET_PACKAGE_HEIGHT_CM`, and `SHIPROCKET_PACKAGE_WEIGHT_KG` must describe the actual packed product. Example defaults are not shipping specifications.
 
-Paid prepaid orders with complete delivery details and confirmed COD orders are placed in a durable `fulfillment_jobs` queue. The browser callback and Razorpay webhook both enqueue prepaid fulfillment idempotently and make an immediate attempt. Failed jobs retry with exponential backoff, up to ten attempts, through `POST /api/jobs/shiprocket-retry`. Configure `SHIPROCKET_RETRY_SECRET` and schedule that endpoint from Hostinger Cron Jobs every five minutes. Shiprocket order creation uses the stable website order number and searches Shiprocket before retrying a potentially completed request, preventing duplicate external orders after lost responses.
+## Verification
 
-Before deployment, install `apps/web/database/002_shiprocket_fulfillment_queue.sql` on an existing four-table database, or use the updated `001_orders.sql` for a fresh database. The migration adds a unique shipment per order and the fulfillment queue. The retry endpoint remains disabled until the order database, Shiprocket credentials, and worker secret are configured.
+From the repository root, run:
 
-Run the lifecycle tests from the repository root with `node --test apps/web/tests/order-lifecycle.test.mjs`.
+```sh
+npm.cmd run build --workspace apps/web
+npm.cmd run typecheck --workspace apps/web
+node --test apps/web/tests/*.test.mjs
+```
+
+Before accepting live orders, verify deployment is **Completed** and **Current**, the app connects to all five database tables, provider endpoints and retry cron are configured, and the ordinary-price checkout creates one durable order, one fulfillment job, and at most one shipment.
